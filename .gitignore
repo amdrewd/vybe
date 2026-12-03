@@ -14,3 +14,8 @@ public/uploads/*
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# Coordinate audit (scripts/geocode-audit.js): cache, run log and report are regenerated locally
+scripts/.geocode-cache.json
+scripts/.audit-run.log
+scripts/geocode-report.json

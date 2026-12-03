@@ -497,6 +497,7 @@ function switchTab(tabName) {
 
   if (tabName === 'media') loadMediaFeed();
   if (tabName === 'nearby') showNearby();
+  if (tabName === 'map' && window.showMap) window.showMap(); // defined in map.js (ES module)
   if (tabName === 'reviews') updateMyReviews();
   if (tabName === 'profile') updateProfile();
   if (tabName === 'favorites') updateFavorites();
@@ -549,7 +550,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Age gate
   const ageGate = el('#age-gate');
   const agreed = localStorage.getItem('vybe_age_ok');
-  if (!agreed) { ageGate.style.display = 'flex'; }
+  ageGate.style.display = agreed ? 'none' : 'flex'; // .modal is visible by default, so hide it for returning users
   el('#age-yes').addEventListener('click', () => { localStorage.setItem('vybe_age_ok', '1'); ageGate.style.display = 'none'; });
   el('#age-no').addEventListener('click', () => { alert('This site is for 18+ users.'); window.location.href = 'about:blank'; });
 

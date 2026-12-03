@@ -8,7 +8,8 @@ Requirements
 Install and run
 
 ```bash
-cd "c:\Users\Datoa\.vscode\nightout-app"
+git clone https://github.com/amdrewd/vybe.git
+cd vybe
 npm install
 npm start
 ```
@@ -16,7 +17,8 @@ npm start
 Open http://localhost:3000 in your browser.
 
 What it includes
-- Express server + SQLite (better-sqlite3)
+- Express server; data is stored in a local JSON file (`data/db.json`, created and seeded on first run, not committed)
+- Full-screen venue map (Map tab) — see [Map](#map) below
 - API: `GET /api/places`, `GET /api/places/:id`, `POST /api/places/:id/reviews`
 - Auth: `POST /api/register` (username, password) and `POST /api/login` (username, password). Posting reviews requires a Bearer token returned from login/register.
 Auth notes:
@@ -41,12 +43,35 @@ Environment variables for email sending (optional):
 - Simple age gate (client-side) that requires 18+
 - Seeded sample data on first run
 
-Publish for Google
+## Map
+
+The Map tab ([public/map.js](public/map.js)) uses free, commercially usable services. No API key, account or billing is required.
+
+- **Renderer:** [MapLibre GL JS](https://maplibre.org) (BSD-3-Clause), installed from npm and served by the app at `/vendor/maplibre`. There is no third-party CDN.
+- **Map tiles:** [OpenFreeMap](https://openfreemap.org) has no usage limits and allows commercial use. Its [terms](https://openfreemap.org/tos/) require attribution, which MapLibre adds automatically. Do not hide the attribution control.
+- **Directions:** a plain [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started) link, which needs no API key.
+- **Switching provider:** OpenFreeMap has no uptime guarantee. To move to self-hosted tiles or a paid provider, change `MAP_STYLE_URL` in `public/map.js`.
+
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL). Tiles © [OpenMapTiles](https://www.openmaptiles.org/), hosted by [OpenFreeMap](https://openfreemap.org).
+
+## Checking venue coordinates
+
+`scripts/geocode-audit.js` looks up every venue with OpenStreetMap's [Nominatim](https://nominatim.org) and reports any pin more than 300 m from where OpenStreetMap places it. It follows the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/): at most 1 request a second, an identifying User-Agent, and cached results.
+
+```bash
+node scripts/geocode-audit.js           # report only → scripts/geocode-report.json (about 3–6 min the first time)
+node scripts/geocode-audit.js --apply   # also fix pins where name, venue type and street number all agree
+```
+
+Every other flagged venue is left for manual review. The match types are explained at the top of the script.
+
+## Publish for Google
 - Deploy the app to a public hosting provider and point your domain's DNS to that host. A local `localhost` address is not reachable by Google.
 - In production, set `HOST=0.0.0.0` and `BASE_URL=https://your-domain` (use your real HTTPS domain). Keep the local `.env` values for development.
 - Once the domain opens publicly, verify it in Google Search Console and submit `https://your-domain/sitemap.xml`. Google decides when and whether pages are indexed.
 
-Next steps (ideas)
+## Next steps (ideas)
 - Add user accounts and persistent moderation
 - Add photos, search ranking, and filters by neighborhood
-- Replace SQLite with hosted DB for production
+- Replace the JSON file with a hosted database (e.g. PostgreSQL) for production
+- Review the venues flagged in `scripts/geocode-report.json`

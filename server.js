@@ -63,6 +63,8 @@ app.get('/sitemap.xml', (req, res) => {
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
+// MapLibre GL JS (map renderer), served from the pinned npm package — no third-party CDN
+app.use('/vendor/maplibre', express.static(path.join(__dirname, 'node_modules', 'maplibre-gl', 'dist')));
 
 const dataDir = path.join(__dirname, 'data');
 const dbFile = path.join(dataDir, 'db.json');
@@ -121,7 +123,7 @@ function seedDb() {
       { id: 6, name: 'Academy LA', category: 'Club', description: 'State-of-the-art nightclub with A-list DJs', address: '6021 Hollywood Blvd, Los Angeles, CA', lat: 34.0997, lon: -118.2642, city: 'Los Angeles', website: 'https://www.academyla.com' },
       { id: 7, name: 'Catch', category: 'Club', description: 'Rooftop nightclub in West Hollywood', address: '8000 Sunset Blvd, Los Angeles, CA', lat: 34.0784, lon: -118.3852, city: 'Los Angeles', website: 'https://www.catchrest.com' },
       { id: 8, name: 'Skybar at Mondrian', category: 'Bar', description: 'Iconic rooftop lounge with pool', address: '8440 Sunset Blvd, Los Angeles, CA', lat: 34.0778, lon: -118.3856, city: 'Los Angeles', website: 'https://www.mondrianhotel.com/en/dining/skybar' },
-      { id: 9, name: 'The Ritz-Carlton Bar', category: 'Bar', description: 'Luxury cocktail bar with city views', address: '900 W Olympic Blvd, Los Angeles, CA', lat: 34.0195, lon: -118.4912, city: 'Los Angeles', website: 'https://www.ritzcarlton.com/en/hotels/california/los-angeles/dining' },
+      { id: 9, name: 'The Ritz-Carlton Bar', category: 'Bar', description: 'Luxury cocktail bar with city views', address: '900 W Olympic Blvd, Los Angeles, CA', lat: 34.04530, lon: -118.26696, city: 'Los Angeles', website: 'https://www.ritzcarlton.com/en/hotels/california/los-angeles/dining' },
       { id: 10, name: 'Perch', category: 'Bar', description: 'French restaurant and bar in Downtown LA', address: '558 S Spring St, Los Angeles, CA', lat: 34.0521, lon: -118.2430, city: 'Los Angeles', website: 'https://www.perchla.com' },
       { id: 11, name: 'Sound', category: 'Club', description: 'Intimate dance club with house music', address: '1642 N Las Palmas Ave, Los Angeles, CA', lat: 34.1019, lon: -118.3306, city: 'Los Angeles', website: 'https://www.soundnightclub.com' },
       // Chicago (7)
@@ -130,10 +132,10 @@ function seedDb() {
       { id: 14, name: '161 Brewing Co.', category: 'Bar', description: 'Craft brewery bar with Chicago views', address: '161 N Canal St, Chicago, IL', lat: 41.8847, lon: -87.6233, city: 'Chicago', website: 'https://www.161brewing.com' },
       { id: 15, name: 'The Signature Lounge', category: 'Bar', description: '86th floor rooftop bar', address: '875 N Michigan Ave, Chicago, IL', lat: 41.8789, lon: -87.6359, city: 'Chicago', website: 'https://www.signatureroom.com' },
       { id: 16, name: 'Dive Bar', category: 'Bar', description: 'Casual dive bar with great vibe', address: '732 N Clark St, Chicago, IL', lat: 41.8801, lon: -87.6278, city: 'Chicago', website: 'https://www.divebarchicago.com' },
-      { id: 17, name: 'Green Door Tavern', category: 'Bar', description: 'Historic bar with craft cocktails', address: '678 N Orleans St, Chicago, IL', lat: 41.8904, lon: -87.6330, city: 'Chicago', website: 'https://www.greendoorchicago.com' },
+      { id: 17, name: 'Green Door Tavern', category: 'Bar', description: 'Historic bar with craft cocktails', address: '678 N Orleans St, Chicago, IL', lat: 41.89462, lon: -87.63740, city: 'Chicago', website: 'https://www.greendoorchicago.com' },
       { id: 18, name: 'Stereo Nightclub', category: 'Club', description: 'High-energy dance club in River North', address: '2040 N Milwaukee Ave, Chicago, IL', lat: 41.9187, lon: -87.6876, city: 'Chicago', website: 'https://www.stereonightclubchicago.com' },
       // Miami (6)
-      { id: 19, name: 'Liv', category: 'Club', description: 'Ultra-premium nightclub in South Beach', address: '4441 Collins Ave, Miami Beach, FL', lat: 25.7907, lon: -80.1300, city: 'Miami', website: 'https://www.livnightclub.com' },
+      { id: 19, name: 'Liv', category: 'Club', description: 'Ultra-premium nightclub in South Beach', address: '4441 Collins Ave, Miami Beach, FL', lat: 25.81772, lon: -80.12238, city: 'Miami', website: 'https://www.livnightclub.com' },
       { id: 20, name: 'Story', category: 'Club', description: 'Multi-sensory nightclub with world-class DJs', address: '136 Collins Ave, Miami Beach, FL', lat: 25.7808, lon: -80.1279, city: 'Miami', website: 'https://www.storymiami.com' },
       { id: 21, name: 'Broken Shaker', category: 'Bar', description: 'Award-winning craft cocktail bar', address: '4441 Collins Ave, Miami Beach, FL', lat: 25.7907, lon: -80.1300, city: 'Miami', website: 'https://www.brokenshaker.com' },
       { id: 22, name: 'Sweet Liberty', category: 'Bar', description: 'Speakeasy bar with vintage charm', address: '237 14th St, Miami Beach, FL', lat: 25.7915, lon: -80.1322, city: 'Miami', website: 'https://www.sweetliberty.com' },
@@ -162,12 +164,12 @@ function seedDb() {
       { id: 42, name: 'Fremont Street Experience', category: 'Bar', description: 'Historic downtown Vegas nightlife district', address: 'Fremont Street, Las Vegas, NV', lat: 36.1656, lon: -115.1428, city: 'Las Vegas', website: 'https://www.vegasexperience.com' },
       { id: 43, name: 'Commonwealth', category: 'Club', description: 'Downtown Vegas nightclub and bar', address: '525 E Fremont St, Las Vegas, NV', lat: 36.1676, lon: -115.1388, city: 'Las Vegas', website: 'https://www.commonwealthlv.com' },
       // San Francisco (6)
-      { id: 44, name: 'Top of the Mark', category: 'Bar', description: '19th floor bar with Golden Gate views', address: '999 California St, San Francisco, CA', lat: 37.7919, lon: -122.4056, city: 'San Francisco' },
-      { id: 45, name: 'The Endup', category: 'Club', description: '24-hour dance club in SOMA', address: '401 6th St, San Francisco, CA', lat: 37.7764, lon: -122.4081, city: 'San Francisco' },
-      { id: 46, name: 'Zeitgeist', category: 'Bar', description: 'Beer garden with outdoor seating', address: '199 Valencia St, San Francisco, CA', lat: 37.7736, lon: -122.4202, city: 'San Francisco' },
+      { id: 44, name: 'Top of the Mark', category: 'Bar', description: '19th floor bar with Golden Gate views', address: '999 California St, San Francisco, CA', lat: 37.79162, lon: -122.41041, city: 'San Francisco' },
+      { id: 45, name: 'The Endup', category: 'Club', description: '24-hour dance club in SOMA', address: '401 6th St, San Francisco, CA', lat: 37.77727, lon: -122.40384, city: 'San Francisco' },
+      { id: 46, name: 'Zeitgeist', category: 'Bar', description: 'Beer garden with outdoor seating', address: '199 Valencia St, San Francisco, CA', lat: 37.77004, lon: -122.42212, city: 'San Francisco' },
       { id: 47, name: 'The Irish Bank', category: 'Bar', description: 'Historic Irish pub', address: '10 Mark Ln, San Francisco, CA', lat: 37.7906, lon: -122.4038, city: 'San Francisco' },
       { id: 48, name: 'Mighty', category: 'Club', description: 'Underground nightclub in SOMA', address: '119 Utah St, San Francisco, CA', lat: 37.7688, lon: -122.3998, city: 'San Francisco' },
-      { id: 49, name: 'Vesuvio Cafe', category: 'Bar', description: 'Historic bar frequented by writers', address: '255 Columbus Ave, San Francisco, CA', lat: 37.8002, lon: -122.4081, city: 'San Francisco' },
+      { id: 49, name: 'Vesuvio Cafe', category: 'Bar', description: 'Historic bar frequented by writers', address: '255 Columbus Ave, San Francisco, CA', lat: 37.79749, lon: -122.40645, city: 'San Francisco' },
       // Seattle (6)
       { id: 50, name: 'Q Nightclub', category: 'Club', description: 'Three-level dance club with multiple bars', address: '1426 E Olive Way, Seattle, WA', lat: 47.6156, lon: -122.3235, city: 'Seattle' },
       { id: 51, name: 'Foundation', category: 'Club', description: 'Industrial nightclub in Capitol Hill', address: '109 E Pine St, Seattle, WA', lat: 47.6148, lon: -122.3188, city: 'Seattle' },
@@ -182,21 +184,21 @@ function seedDb() {
       { id: 59, name: 'Sapphire Room', category: 'Bar', description: 'Upscale lounge with craft cocktails', address: '540 SW Alder St, Portland, OR', lat: 45.5148, lon: -122.6749, city: 'Portland' },
       { id: 60, name: 'Embers Avenue', category: 'Club', description: 'Dance club in downtown Portland', address: '110 NW 14th Ave, Portland, OR', lat: 45.5258, lon: -122.6879, city: 'Portland' },
       // Boston (6)
-      { id: 60, name: 'Royale', category: 'Club', description: 'European-style nightclub in Back Bay', address: '279 Tremont St, Boston, MA', lat: 42.3482, lon: -71.0704, city: 'Boston' },
+      { id: 161, name: 'Royale', category: 'Club', description: 'European-style nightclub in Back Bay', address: '279 Tremont St, Boston, MA', lat: 42.3482, lon: -71.0704, city: 'Boston' },
       { id: 61, name: 'Foundation', category: 'Club', description: 'Industrial nightclub in downtown', address: '2 Lansdowne St, Boston, MA', lat: 42.3403, lon: -71.0689, city: 'Boston' },
       { id: 62, name: 'The Tavern at the End of the World', category: 'Bar', description: 'Historic bar with craft beers', address: '70 Charles St, Boston, MA', lat: 42.3599, lon: -71.0779, city: 'Boston' },
       { id: 63, name: 'Drink', category: 'Bar', description: 'Award-winning cocktail bar', address: '348 Congress St, Boston, MA', lat: 42.3593, lon: -71.0553, city: 'Boston' },
       { id: 64, name: 'Carrie Nation', category: 'Bar', description: 'Craft cocktail lounge in Beacon Hill', address: '50 Charles St, Boston, MA', lat: 42.3598, lon: -71.0793, city: 'Boston' },
       { id: 65, name: 'Oberon', category: 'Club', description: 'Live music and nightclub venue', address: '2 Arrow St, Cambridge, MA', lat: 42.3735, lon: -71.1120, city: 'Boston' },
       // Philadelphia (6)
-      { id: 66, name: 'Voyeur', category: 'Club', description: 'Multi-level nightclub in Old City', address: '1221 St James St, Philadelphia, PA', lat: 39.9489, lon: -75.1433, city: 'Philadelphia' },
+      { id: 66, name: 'Voyeur', category: 'Club', description: 'Multi-level nightclub in Old City', address: '1221 St James St, Philadelphia, PA', lat: 39.94840, lon: -75.16169, city: 'Philadelphia' },
       { id: 67, name: 'The Rave', category: 'Club', description: 'Dance club with live performances', address: '1300 Arch St, Philadelphia, PA', lat: 39.9536, lon: -75.1564, city: 'Philadelphia' },
       { id: 68, name: 'Modo Lounge', category: 'Bar', description: 'Italian cocktail bar in Center City', address: '17 E Passyunk Ave, Philadelphia, PA', lat: 39.9445, lon: -75.1568, city: 'Philadelphia' },
       { id: 69, name: 'The Khyber', category: 'Club', description: 'Live music venue and nightclub', address: '56 S 2nd St, Philadelphia, PA', lat: 39.9493, lon: -75.1457, city: 'Philadelphia' },
       { id: 70, name: 'Walnut Room', category: 'Bar', description: 'Craft cocktails in historic building', address: '811 Walnut St, Philadelphia, PA', lat: 39.9474, lon: -75.1532, city: 'Philadelphia' },
       { id: 71, name: 'The Barbary', category: 'Club', description: 'Underground nightclub in Old City', address: '955 South St, Philadelphia, PA', lat: 39.9395, lon: -75.1585, city: 'Philadelphia' },
       // Washington DC (6)
-      { id: 72, name: 'Flash', category: 'Club', description: 'Premier nightclub in Logan Circle', address: '645 Florida Ave NW, Washington, DC', lat: 38.9171, lon: -77.0320, city: 'Washington DC' },
+      { id: 72, name: 'Flash', category: 'Club', description: 'Premier nightclub in Logan Circle', address: '645 Florida Ave NW, Washington, DC', lat: 38.91623, lon: -77.02141, city: 'Washington DC' },
       { id: 73, name: 'The Mansion', category: 'Club', description: 'Multi-venue nightclub complex', address: '2001 11th St NW, Washington, DC', lat: 38.9115, lon: -77.0317, city: 'Washington DC' },
       { id: 74, name: 'Passenger', category: 'Bar', description: 'Craft cocktail bar in U Street corridor', address: '1021 U St NW, Washington, DC', lat: 38.9054, lon: -77.0339, city: 'Washington DC' },
       { id: 75, name: 'Bar Pilar', category: 'Bar', description: 'Neighborhood cocktail lounge', address: '14th St NW, Washington, DC', lat: 38.9068, lon: -77.0349, city: 'Washington DC' },
@@ -211,9 +213,9 @@ function seedDb() {
       { id: 83, name: 'Mary\'s', category: 'Bar', description: 'Craft cocktails and wine bar', address: '359 Franklin St SE, Atlanta, GA', lat: 33.7484, lon: -84.3799, city: 'Atlanta' },
       // Dallas (6)
       { id: 84, name: 'Foundation', category: 'Club', description: 'Industrial nightclub in Deep Ellum', address: '2910 Main St, Dallas, TX', lat: 32.7797, lon: -96.7979, city: 'Dallas' },
-      { id: 85, name: 'Lizard Lounge', category: 'Club', description: 'Live music venue and dance club', address: '2424 Swiss Ave, Dallas, TX', lat: 32.7883, lon: -96.7723, city: 'Dallas' },
+      { id: 85, name: 'Lizard Lounge', category: 'Club', description: 'Live music venue and dance club', address: '2424 Swiss Ave, Dallas, TX', lat: 32.78486, lon: -96.79025, city: 'Dallas' },
       { id: 86, name: 'Bowood Barbershop & Bar', category: 'Bar', description: 'Craft cocktail bar with barber shop', address: '2628 Main St, Dallas, TX', lat: 32.7748, lon: -96.8022, city: 'Dallas' },
-      { id: 87, name: 'The Rustic', category: 'Club', description: 'Live music venue in Uptown', address: '3656 Howell St, Dallas, TX', lat: 32.8009, lon: -96.8063, city: 'Dallas' },
+      { id: 87, name: 'The Rustic', category: 'Club', description: 'Live music venue in Uptown', address: '3656 Howell St, Dallas, TX', lat: 32.80502, lon: -96.79415, city: 'Dallas' },
       { id: 88, name: 'Club Wynnstay', category: 'Club', description: 'Multi-venue nightclub in Oak Lawn', address: '2915 Worthington St, Dallas, TX', lat: 32.7871, lon: -96.8139, city: 'Dallas' },
       { id: 89, name: 'The Joule', category: 'Bar', description: 'Luxury rooftop bar in downtown', address: '1530 Main St, Dallas, TX', lat: 32.7787, lon: -96.7977, city: 'Dallas' },
       // Houston (6)
@@ -227,7 +229,7 @@ function seedDb() {
       { id: 96, name: 'Howl at the Moon', category: 'Club', description: 'High-energy dueling piano bar', address: '625 Bourbon St, New Orleans, LA', lat: 29.9573, lon: -90.0646, city: 'New Orleans' },
       { id: 97, name: 'Bourbon Pub', category: 'Club', description: 'Video bar and nightclub', address: '144 Bourbon St, New Orleans, LA', lat: 29.9544, lon: -90.0674, city: 'New Orleans' },
       { id: 98, name: 'Frenchmen Street', category: 'Bar', description: 'Live music and bar district', address: 'Frenchmen St, New Orleans, LA', lat: 29.9602, lon: -90.0577, city: 'New Orleans' },
-      { id: 99, name: 'The Spotted Cat', category: 'Bar', description: 'Live music venue on Frenchmen', address: '623 Frenchmen St, New Orleans, LA', lat: 29.9599, lon: -90.0585, city: 'New Orleans' },
+      { id: 99, name: 'The Spotted Cat', category: 'Bar', description: 'Live music venue on Frenchmen', address: '623 Frenchmen St, New Orleans, LA', lat: 29.96408, lon: -90.05763, city: 'New Orleans' },
       { id: 100, name: 'Preservation Hall', category: 'Bar', description: 'Historic jazz venue', address: '726 St Peters St, New Orleans, LA', lat: 29.9573, lon: -90.0656, city: 'New Orleans' },
       { id: 101, name: 'The Dungeon', category: 'Club', description: 'Underground dance club', address: '738 Toulouse St, New Orleans, LA', lat: 29.9568, lon: -90.0649, city: 'New Orleans' },
       // Phoenix (5)
@@ -270,13 +272,13 @@ function seedDb() {
       { id: 134, name: 'First Avenue', category: 'Club', description: 'Historic music venue', address: '701 1st Ave N, Minneapolis, MN', lat: 44.9790, lon: -93.2730, city: 'Minneapolis' },
       { id: 135, name: 'Babe\'s', category: 'Bar', description: 'Cocktail bar in downtown', address: '800 W Broadway, Minneapolis, MN', lat: 44.9880, lon: -93.2780, city: 'Minneapolis' },
       { id: 136, name: 'The Local', category: 'Bar', description: 'Craft beer bar', address: '931 Nicollet Mall, Minneapolis, MN', lat: 44.9750, lon: -93.2720, city: 'Minneapolis' },
-      { id: 137, name: 'Brit\'s Pub', category: 'Bar', description: 'English pub with live music', address: '1110 Nicollet Mall, Minneapolis, MN', lat: 44.9750, lon: -93.2720, city: 'Minneapolis' },
+      { id: 137, name: 'Brit\'s Pub', category: 'Bar', description: 'English pub with live music', address: '1110 Nicollet Mall, Minneapolis, MN', lat: 44.97266, lon: -93.27610, city: 'Minneapolis' },
       // Tampa (5)
-      { id: 138, name: 'The Ritz Ybor', category: 'Club', description: 'Nightclub in Ybor City', address: '1503 E 7th Ave, Tampa, FL', lat: 27.9590, lon: -82.4460, city: 'Tampa' },
+      { id: 138, name: 'The Ritz Ybor', category: 'Club', description: 'Nightclub in Ybor City', address: '1503 E 7th Ave, Tampa, FL', lat: 27.96007, lon: -82.44276, city: 'Tampa' },
       { id: 139, name: 'Club Prana', category: 'Club', description: 'Dance club', address: '1503 E 7th Ave, Tampa, FL', lat: 27.9590, lon: -82.4460, city: 'Tampa' },
       { id: 140, name: 'The Side Bar', category: 'Bar', description: 'Cocktail bar in Ybor', address: '1500 E 7th Ave, Tampa, FL', lat: 27.9590, lon: -82.4460, city: 'Tampa' },
       { id: 141, name: 'The Garage Arcade Bar', category: 'Bar', description: 'Arcade and bar', address: '907 N Franklin St, Tampa, FL', lat: 27.9500, lon: -82.4580, city: 'Tampa' },
-      { id: 142, name: 'Cigar City Brewing', category: 'Bar', description: 'Craft brewery', address: '3924 W Spruce St, Tampa, FL', lat: 27.9680, lon: -82.4990, city: 'Tampa' },
+      { id: 142, name: 'Cigar City Brewing', category: 'Bar', description: 'Craft brewery', address: '3924 W Spruce St, Tampa, FL', lat: 27.95862, lon: -82.50937, city: 'Tampa' },
       // Pittsburgh (5)
       { id: 143, name: 'The Smiling Moose', category: 'Bar', description: 'Downtown bar', address: '1306 E Carson St, Pittsburgh, PA', lat: 40.4280, lon: -79.9840, city: 'Pittsburgh' },
       { id: 144, name: 'Fat Head\'s Saloon', category: 'Bar', description: 'Craft beer bar', address: '1805 E Carson St, Pittsburgh, PA', lat: 40.4280, lon: -79.9820, city: 'Pittsburgh' },
@@ -286,15 +288,15 @@ function seedDb() {
       // San Antonio (5)
       { id: 148, name: 'The Root Cellar Cafe', category: 'Bar', description: 'Craft beer bar', address: '2615 McCullough Ave, San Antonio, TX', lat: 29.4560, lon: -98.4770, city: 'San Antonio' },
       { id: 149, name: 'The Taproom', category: 'Bar', description: 'Beer bar', address: '1709 N Loop 1604 W, San Antonio, TX', lat: 29.5890, lon: -98.6180, city: 'San Antonio' },
-      { id: 150, name: 'Freetail Brewing', category: 'Bar', description: 'Brewery', address: '4035 N Loop 1604 W, San Antonio, TX', lat: 29.5890, lon: -98.6180, city: 'San Antonio' },
+      { id: 150, name: 'Freetail Brewing', category: 'Bar', description: 'Brewery', address: '4035 N Loop 1604 W, San Antonio, TX', lat: 29.60174, lon: -98.56123, city: 'San Antonio' },
       { id: 151, name: 'Blue Dahlia Bistro', category: 'Bar', description: 'Bistro bar', address: '4090 McCullough Ave, San Antonio, TX', lat: 29.4560, lon: -98.4770, city: 'San Antonio' },
       { id: 152, name: 'The Root Cellar', category: 'Bar', description: 'Craft beer', address: '2615 McCullough Ave, San Antonio, TX', lat: 29.4560, lon: -98.4770, city: 'San Antonio' },
       // Long Island (13)
-      { id: 148, name: 'The Paramount', category: 'Club', description: 'Premier nightclub and concert venue', address: '370 New York Ave, Huntington, NY', lat: 40.8705, lon: -73.4159, city: 'Long Island', website: 'https://www.theparamountli.com' },
-      { id: 149, name: 'Mulcahy\'s Pub & Concert Hall', category: 'Bar', description: 'Live music venue and Irish pub', address: '3925 Nesconset Hwy, Port Jefferson Station, NY', lat: 40.8940, lon: -73.0674, city: 'Long Island', website: 'https://www.mulcahys.com' },
-      { id: 150, name: 'Crazy Legs', category: 'Club', description: 'Dance club with Latin music', address: '1 Sunrise Mall, Massapequa, NY', lat: 40.6800, lon: -73.4469, city: 'Long Island', website: 'https://www.crazylegsli.com' },
-      { id: 151, name: 'Eastside Bar & Grill', category: 'Bar', description: 'Sports bar and lounge', address: '315 Robbins Lane, Syosset, NY', lat: 40.8320, lon: -73.4949, city: 'Long Island', website: 'https://www.eastsideli.com' },
-      { id: 152, name: 'Lotus Nightclub', category: 'Club', description: 'Premium nightclub with VIP lounge', address: '2625 Merrick Rd, Bellmore, NY', lat: 40.6580, lon: -73.5352, city: 'Long Island', website: 'https://www.lotusnightclubli.com' },
+      { id: 162, name: 'The Paramount', category: 'Club', description: 'Premier nightclub and concert venue', address: '370 New York Ave, Huntington, NY', lat: 40.86976, lon: -73.42562, city: 'Long Island', website: 'https://www.theparamountli.com' },
+      { id: 163, name: 'Mulcahy\'s Pub & Concert Hall', category: 'Bar', description: 'Live music venue and Irish pub', address: '3925 Nesconset Hwy, Port Jefferson Station, NY', lat: 40.8940, lon: -73.0674, city: 'Long Island', website: 'https://www.mulcahys.com' },
+      { id: 164, name: 'Crazy Legs', category: 'Club', description: 'Dance club with Latin music', address: '1 Sunrise Mall, Massapequa, NY', lat: 40.6800, lon: -73.4469, city: 'Long Island', website: 'https://www.crazylegsli.com' },
+      { id: 165, name: 'Eastside Bar & Grill', category: 'Bar', description: 'Sports bar and lounge', address: '315 Robbins Lane, Syosset, NY', lat: 40.8320, lon: -73.4949, city: 'Long Island', website: 'https://www.eastsideli.com' },
+      { id: 166, name: 'Lotus Nightclub', category: 'Club', description: 'Premium nightclub with VIP lounge', address: '2625 Merrick Rd, Bellmore, NY', lat: 40.6580, lon: -73.5352, city: 'Long Island', website: 'https://www.lotusnightclubli.com' },
       // Rockville Center bars
       { id: 153, name: 'The Ballroom', category: 'Bar', description: 'Upscale bar with craft cocktails', address: '196 Long Beach Rd, Rockville Centre, NY', lat: 40.6633, lon: -73.6419, city: 'Long Island', website: 'https://www.theballroomrc.com' },
       { id: 154, name: 'Gatsby United Social Club', category: 'Bar', description: 'Speakeasy-style lounge', address: '235 Maple Ave, Rockville Centre, NY', lat: 40.6628, lon: -73.6401, city: 'Long Island', website: 'https://www.gatsbyunited.com' },

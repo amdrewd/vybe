@@ -10,6 +10,7 @@
     <meta property="og:site_name" content="VYBE" />
     <meta property="og:title" content="VYBE — Find Places for a Good Night" />
     <meta property="og:description" content="Discover nightlife spots, browse clubs and bars, and find places for a good night out with VYBE." />
+    <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css" />
     <link rel="stylesheet" href="/styles.css" />
 
   </head>
@@ -121,6 +122,21 @@
           <section id="search-places" class="places"></section>
         </section>
 
+        <!-- Map: full-screen venue map (MapLibre GL JS + OpenFreeMap tiles; see map.js) -->
+        <section id="tab-map" class="tab-content">
+          <div id="map" role="region" aria-label="Map of venues"></div>
+          <div class="map-overlay">
+            <select id="map-city" aria-label="Jump to city">
+              <option value="">🌍 All cities</option>
+            </select>
+            <div class="map-chips" role="group" aria-label="Filter by category">
+              <button class="map-chip active" data-category="">All</button>
+              <button class="map-chip" data-category="Club"><span class="dot dot-club"></span>Clubs</button>
+              <button class="map-chip" data-category="Bar"><span class="dot dot-bar"></span>Bars</button>
+            </div>
+          </div>
+        </section>
+
         <!-- Tab 3: My Reviews -->
         <section id="tab-reviews" class="tab-content">
           <h2>My Reviews</h2>
@@ -146,6 +162,7 @@
       <nav class="tab-nav">
         <button class="tab-button active" data-tab="media">📸 Feed</button>
         <button class="tab-button" data-tab="nearby">🏠 Nearby</button>
+        <button class="tab-button" data-tab="map">🗺️ Map</button>
         <button class="tab-button" data-tab="reviews">⭐ Reviews</button>
         <button class="tab-button" data-tab="favorites">❤️ Favorites</button>
         <button class="tab-button" data-tab="profile">👤 Profile</button>
@@ -295,5 +312,6 @@
     </div>
 
     <script src="/app.js"></script>
+    <script type="module" src="/map.js"></script>
   </body>
 </html>

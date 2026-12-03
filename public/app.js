@@ -152,7 +152,13 @@ function showDetail(place) {
   address.style.fontSize = '13px';
   address.style.color = '#d1d5db';
   address.style.marginBottom = '8px';
-  address.innerHTML = `📍 ${place.address || 'Address not available'}`;
+  address.textContent = `📍 ${place.address || 'Address not available'}`;
+  if (place.location_verified === false) {
+    const unverified = document.createElement('span');
+    unverified.className = 'detail-unverified';
+    unverified.textContent = '  ⚠️ location not yet verified';
+    address.appendChild(unverified);
+  }
   
   const desc = document.createElement('p');
   desc.textContent = place.description || '';

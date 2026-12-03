@@ -26,7 +26,7 @@ function placesToGeoJSON() {
     .map(p => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, // GeoJSON is [lon, lat]
-      properties: { id: p.id, name: p.name, category: p.category },
+      properties: { id: p.id, name: p.name, category: p.category, verified: p.location_verified !== false },
     }));
   return { type: 'FeatureCollection', features };
 }
@@ -47,6 +47,14 @@ function buildPopup(place) {
   addr.className = 'map-popup-addr';
   addr.textContent = place.address || '';
 
+  root.append(title, meta, addr);
+  if (place.location_verified === false) {
+    const warn = document.createElement('div');
+    warn.className = 'map-popup-unverified';
+    warn.textContent = '⚠️ Location not yet verified — pin may be off';
+    root.append(warn);
+  }
+
   const actions = document.createElement('div');
   actions.className = 'map-popup-actions';
 
@@ -63,7 +71,7 @@ function buildPopup(place) {
   directions.href = 'https://www.google.com/maps/dir/?' + new URLSearchParams({ api: '1', destination: `${place.lat},${place.lon}` });
 
   actions.append(view, directions);
-  root.append(title, meta, addr, actions);
+  root.append(actions);
   return root;
 }
 
@@ -113,6 +121,9 @@ function addVenueLayers() {
       'circle-radius': 8,
       'circle-stroke-width': 2,
       'circle-stroke-color': '#ffffff',
+      // Venues whose location couldn't be confirmed (location_verified: false) are drawn dimmer.
+      'circle-opacity': ['case', ['get', 'verified'], 1, 0.45],
+      'circle-stroke-opacity': ['case', ['get', 'verified'], 1, 0.5],
     },
   });
 

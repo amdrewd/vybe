@@ -1027,3 +1027,18 @@ textarea {
   .map-overlay { right: 52px; }
   .map-chip { padding: 6px 10px; font-size: 12px; }
 }
+
+.map-popup-unverified {
+  font-size: 12px;
+  color: var(--neon-yellow);
+  background: rgba(255, 190, 11, 0.1);
+  border: 1px solid rgba(255, 190, 11, 0.35);
+  border-radius: 6px;
+  padding: 5px 8px;
+  margin-bottom: 10px;
+}
+.detail-unverified {
+  font-size: 13px;
+  color: var(--neon-yellow);
+  margin: 0 0 8px;
+}

@@ -60,10 +60,19 @@ Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributor
 
 ```bash
 node scripts/geocode-audit.js           # report only → scripts/geocode-report.json (about 3–6 min the first time)
-node scripts/geocode-audit.js --apply   # also fix pins where name, venue type and street number all agree
+node scripts/geocode-audit.js --apply   # write the confirmed fixes to data/db.json and the server.js seed
 ```
 
-Every other flagged venue is left for manual review. The match types are explained at the top of the script.
+Each venue ends up as one of:
+
+| Result | Meaning | What `--apply` does |
+|---|---|---|
+| `ok` | The pin already matches the venue or its listed address | nothing |
+| `venue` / `venue-by-name` | OpenStreetMap found the venue itself, by name and venue type, in the same city | moves the pin, and corrects the address if ours was wrong |
+| `address-match` | The venue isn't in OpenStreetMap, but its exact street address is, inside the city's venue area | moves the pin to that address |
+| `unverified` | Nothing could be confirmed | leaves the pin and sets `location_verified: false`; the app shows a "location not yet verified" note |
+
+The rules err on the side of caution: when in doubt, a venue is marked `unverified` rather than moved. An `address-match` confirms the *address*, not that the venue still operates there. For launch-quality data, use a licensed places source such as Google Places or Foursquare.
 
 ## Publish for Google
 - Deploy the app to a public hosting provider and point your domain's DNS to that host. A local `localhost` address is not reachable by Google.

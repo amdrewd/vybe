@@ -8,6 +8,8 @@ const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 const multer = require('multer');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 
 // Media uploads — store images in public/uploads
 const uploadsDir = path.join(__dirname, 'public', 'uploads');
@@ -15,7 +17,9 @@ if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadsDir),
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+    // Extension comes from the checked MIME type, never the client's file name
+    // (a "photo.html" sent as image/png must not be saved and served as HTML).
+    const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp' }[file.mimetype] || '.jpg';
     cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
   }
 });
@@ -30,13 +34,59 @@ const upload = multer({
 
 const sendgrid = process.env.SENDGRID_API_KEY ? require('@sendgrid/mail') : null;
 if (sendgrid) sendgrid.setApiKey(process.env.SENDGRID_API_KEY);
-const mailgunClient = (process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN) ? require('mailgun-js')({ apiKey: process.env.MAILGUN_API_KEY, domain: process.env.MAILGUN_DOMAIN }) : null;
+// Mailgun is called directly over HTTPS (the old mailgun-js package is unmaintained and pulls in vulnerable dependencies).
+// EU-region domains: set MAILGUN_API_BASE=https://api.eu.mailgun.net
+async function sendViaMailgun({ from, to, subject, text, html }) {
+  const base = process.env.MAILGUN_API_BASE || 'https://api.mailgun.net';
+  const res = await fetch(`${base}/v3/${encodeURIComponent(process.env.MAILGUN_DOMAIN)}/messages`, {
+    method: 'POST',
+    headers: { Authorization: 'Basic ' + Buffer.from(`api:${process.env.MAILGUN_API_KEY}`).toString('base64') },
+    body: new URLSearchParams({ from, to, subject, text, html }),
+  });
+  if (!res.ok) throw new Error(`Mailgun error ${res.status}: ${await res.text()}`);
+}
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 
-app.use(bodyParser.json());
+// Behind a reverse proxy / load balancer (Render, Fly, Nginx...) set TRUST_PROXY=1 so rate limits see real client IPs.
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
+
+// Security headers. The CSP allows only our own scripts plus the OpenFreeMap tile server used by the map.
+const isProd = process.env.NODE_ENV === 'production';
+app.use(helmet({
+  contentSecurityPolicy: {
+    useDefaults: true,
+    directives: {
+      'default-src': ["'self'"],
+      'script-src': ["'self'"],
+      'style-src': ["'self'", "'unsafe-inline'"],          // inline style attributes are used throughout the UI
+      'img-src': ["'self'", 'data:', 'blob:', 'https://tiles.openfreemap.org'],
+      'connect-src': ["'self'", 'https://tiles.openfreemap.org'],
+      'worker-src': ["'self'", 'blob:'],
+      'font-src': ["'self'", 'data:'],
+      'object-src': ["'none'"],
+      'frame-ancestors': ["'none'"],
+      'upgrade-insecure-requests': isProd ? [] : null,    // only once served over HTTPS
+    },
+  },
+  hsts: isProd,
+}));
+
+app.use(bodyParser.json({ limit: '100kb' }));
+
+// Brute-force protection for login and other account endpoints: 10 attempts per 15 minutes per IP.
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Please wait 15 minutes and try again.' },
+});
+// General API limit to blunt scraping/spam: 300 requests per 15 minutes per IP.
+const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false });
+app.use('/api/', apiLimiter);
 
 function getPublicBaseUrl() {
   try {
@@ -73,33 +123,27 @@ if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
 let db = { places: [], reviews: [], users: [], media: [] };
 
+// Earlier versions filled in a made-up website (vybenightlife.com/...) and the same default opening
+// hours for every venue. Showing invented details for real businesses is misleading, so strip them:
+// the UI shows "Website not available" / "Hours not available" until real data is added.
+const LEGACY_DEFAULT_HOURS = JSON.stringify({
+  monday: '17:00 - 02:00', tuesday: '17:00 - 02:00', wednesday: '17:00 - 02:00', thursday: '17:00 - 03:00',
+  friday: '17:00 - 04:00', saturday: '15:00 - 04:00', sunday: '15:00 - 02:00',
+});
 function normalizePlacesMetadata() {
-  const defaultHours = {
-    monday: '17:00 - 02:00',
-    tuesday: '17:00 - 02:00',
-    wednesday: '17:00 - 02:00',
-    thursday: '17:00 - 03:00',
-    friday: '17:00 - 04:00',
-    saturday: '15:00 - 04:00',
-    sunday: '15:00 - 02:00'
-  };
-
-  function slugify(str) {
-    return str.toString().toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  let changed = false;
+  for (const place of db.places) {
+    if (place.website && place.website.startsWith('https://vybenightlife.com/')) { delete place.website; changed = true; }
+    if (place.hours && JSON.stringify(place.hours) === LEGACY_DEFAULT_HOURS) { delete place.hours; changed = true; }
   }
-
-  db.places = db.places.map(place => ({
-    ...place,
-    website: place.website || `https://vybenightlife.com/${slugify(place.city)}/${slugify(place.name)}`,
-    hours: place.hours || defaultHours
-  }));
+  return changed;
 }
 
 function loadDb() {
   if (fs.existsSync(dbFile)) {
     try {
       db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
-      normalizePlacesMetadata();
+      if (normalizePlacesMetadata()) saveDb();
     } catch (e) {
       console.error('Error loading db:', e);
     }
@@ -307,15 +351,7 @@ function seedDb() {
       { id: 159, name: 'Center Station', category: 'Bar', description: 'Upscale cocktail lounge', address: '265 Long Beach Rd, Rockville Centre, NY', lat: 40.66237, lon: -73.62808, city: 'Long Island', website: 'https://www.centerstationrc.com' },
       { id: 160, name: 'Dark Horse', category: 'Bar', description: 'Intimate bar with craft cocktails', address: '240 Maple Ave, Rockville Centre, NY', lat: 40.65572, lon: -73.64569, city: 'Long Island', website: 'https://www.darkhorserc.com' }
     ];
-    db.reviews = [
-      { id: 1, place_id: 1, author: 'Jess', rating: 5, text: 'Amazing atmosphere and great music!', created_at: new Date().toISOString() },
-      { id: 2, place_id: 1, author: 'Alex', rating: 4, text: 'Crowded but fun.', created_at: new Date().toISOString() },
-      { id: 3, place_id: 3, author: 'Sam', rating: 5, text: 'Best views in NYC!', created_at: new Date().toISOString() },
-      { id: 4, place_id: 6, author: 'Lee', rating: 5, text: 'Epic night with friends!', created_at: new Date().toISOString() },
-      { id: 5, place_id: 12, author: 'Jordan', rating: 4, text: 'Great DJs and cold drinks.', created_at: new Date().toISOString() },
-      { id: 6, place_id: 18, author: 'Taylor', rating: 5, text: 'South Beach vibes are unreal.', created_at: new Date().toISOString() },
-      { id: 7, place_id: 24, author: 'Morgan', rating: 4, text: 'Live music was incredible!', created_at: new Date().toISOString() }
-    ];
+    db.reviews = []; // reviews come only from real users — no made-up sample reviews
     db.users = [];
     db.media = [];
     normalizePlacesMetadata();
@@ -326,7 +362,37 @@ function seedDb() {
 loadDb();
 seedDb();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'change-this-secret';
+// Login tokens are signed with JWT_SECRET. A missing, placeholder or short secret would let anyone forge
+// logins, so production refuses to start; development uses a random per-run secret (logins reset on restart).
+let JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET || JWT_SECRET === 'change-this-secret' || JWT_SECRET.length < 32) {
+  if (isProd) {
+    console.error('FATAL: set JWT_SECRET to a random string of at least 32 characters (e.g. node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'hex\'))").');
+    process.exit(1);
+  }
+  JWT_SECRET = crypto.randomBytes(48).toString('hex');
+  console.warn('WARNING: JWT_SECRET is missing or weak; using a temporary random secret. Set a strong JWT_SECRET in .env.');
+}
+
+// Account input rules
+const USERNAME_RE = /^[A-Za-z0-9_.@+-]{3,64}$/;
+function passwordProblem(pw) {
+  if (typeof pw !== 'string' || pw.length < 8) return 'Password must be at least 8 characters';
+  if (Buffer.byteLength(pw, 'utf8') > 72) return 'Password is too long (max 72 bytes)'; // bcrypt ignores anything longer
+  return null;
+}
+const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
+// Everything that refers to a user by name, updated when they rename.
+function renameUserEverywhere(oldName, newName) {
+  for (const r of db.reviews) if (r.author === oldName) r.author = newName;
+  for (const m of db.media || []) {
+    if (m.author === oldName) m.author = newName;
+    m.likes = (m.likes || []).map(u => (u === oldName ? newName : u));
+    m.tagged_users = (m.tagged_users || []).map(u => (u === oldName ? newName : u));
+    for (const c of m.comments || []) if (c.author === oldName) c.author = newName;
+  }
+}
 
 function generateToken(user){
   return jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, { expiresIn: '7d' });
@@ -339,18 +405,24 @@ function authenticateToken(req, res, next){
   if (parts.length !== 2 || parts[0] !== 'Bearer') return res.status(401).json({ error: 'Invalid Authorization' });
   const token = parts[1];
   try{
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = payload;
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    // Use the account's current name (it may have changed since the token was issued) and reject deleted accounts.
+    const user = db.users.find(u => u.id === payload.id);
+    if (!user) return res.status(401).json({ error: 'Invalid token' });
+    req.user = { id: user.id, username: user.username };
     next();
   }catch(e){
     return res.status(401).json({ error: 'Invalid token' });
   }
 }
 
-app.post('/api/register', async (req, res) => {
+app.post('/api/register', authLimiter, async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: 'username and password required' });
-  if (db.users.find(u => u.username === username)) return res.status(409).json({ error: 'Username already exists' });
+  if (!USERNAME_RE.test(username)) return res.status(400).json({ error: 'Username must be 3-64 characters: letters, numbers and _ . @ + -' });
+  const pwErr = passwordProblem(password);
+  if (pwErr) return res.status(400).json({ error: pwErr });
+  if (db.users.find(u => sameName(u.username, username))) return res.status(409).json({ error: 'Username already exists' });
 
   const hash = await bcrypt.hash(password, 10);
   const userId = db.users.length > 0 ? Math.max(...db.users.map(u => u.id)) + 1 : 1;
@@ -362,7 +434,7 @@ app.post('/api/register', async (req, res) => {
   res.status(201).json({ message: 'Account created successfully! You can now log in.' });
 });
 
-app.post('/api/login', async (req, res) => {
+app.post('/api/login', authLimiter, async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: 'username and password required' });
 
@@ -391,7 +463,7 @@ app.get('/api/verify-email', (req, res) => {
   res.json({ message: 'Email verified. You can now log in.' });
 });
 
-app.post('/api/request-password-reset', (req, res) => {
+app.post('/api/request-password-reset', authLimiter, (req, res) => {
   const { username } = req.body;
   if (!username) return res.status(400).json({ error: 'username required' });
 
@@ -410,9 +482,11 @@ app.post('/api/request-password-reset', (req, res) => {
   res.json({ message: 'If the user exists, a password reset email has been sent.' });
 });
 
-app.post('/api/reset-password', async (req, res) => {
+app.post('/api/reset-password', authLimiter, async (req, res) => {
   const { token, newPassword } = req.body;
   if (!token || !newPassword) return res.status(400).json({ error: 'token and newPassword required' });
+  const pwErr = passwordProblem(newPassword);
+  if (pwErr) return res.status(400).json({ error: pwErr });
 
   const user = db.users.find(u => u.reset_token === token);
   if (!user) return res.status(400).json({ error: 'Invalid token' });
@@ -436,12 +510,15 @@ app.get('/api/settings', authenticateToken, (req, res) => {
 app.post('/api/settings/change-username', authenticateToken, async (req, res) => {
   const { newUsername } = req.body;
   if (!newUsername) return res.status(400).json({ error: 'newUsername required' });
-  if (db.users.find(u => u.username === newUsername && u.id !== req.user.id)) return res.status(409).json({ error: 'Username already exists' });
+  if (!USERNAME_RE.test(newUsername)) return res.status(400).json({ error: 'Username must be 3-64 characters: letters, numbers and _ . @ + -' });
+  if (db.users.find(u => sameName(u.username, newUsername) && u.id !== req.user.id)) return res.status(409).json({ error: 'Username already exists' });
 
   const user = db.users.find(u => u.id === req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
+  const oldName = user.username;
   user.username = newUsername;
+  renameUserEverywhere(oldName, newUsername);
   saveDb();
 
   // Generate new token with updated username
@@ -449,10 +526,12 @@ app.post('/api/settings/change-username', authenticateToken, async (req, res) =>
   res.json({ message: 'Username updated', token });
 });
 
-app.post('/api/settings/change-password', authenticateToken, async (req, res) => {
+app.post('/api/settings/change-password', authLimiter, authenticateToken, async (req, res) => {
   const { currentPassword, newPassword, confirmPassword } = req.body;
   if (!currentPassword || !newPassword || !confirmPassword) return res.status(400).json({ error: 'All password fields required' });
   if (newPassword !== confirmPassword) return res.status(400).json({ error: 'Passwords do not match' });
+  const pwErr = passwordProblem(newPassword);
+  if (pwErr) return res.status(400).json({ error: pwErr });
 
   const user = db.users.find(u => u.id === req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
@@ -563,8 +642,8 @@ async function sendEmail(to, subject, text, html){
   }
 
   // Next prefer Mailgun
-  if (process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN && mailgunClient){
-    await mailgunClient.messages().send({ from: process.env.SMTP_FROM || `no-reply@${process.env.MAILGUN_DOMAIN}`, to, subject, text, html });
+  if (process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN){
+    await sendViaMailgun({ from: process.env.SMTP_FROM || `no-reply@${process.env.MAILGUN_DOMAIN}`, to, subject, text, html });
     return;
   }
 
@@ -620,13 +699,16 @@ app.get('/api/places/:id', (req, res) => {
 
 app.post('/api/places/:id/reviews', authenticateToken, (req, res) => {
   const id = Number(req.params.id);
-  const { author, rating, text } = req.body;
+  const { text } = req.body;
+  const rating = Number(req.body.rating);
 
-  if (!rating || rating < 1 || rating > 5) return res.status(400).json({ error: 'Rating must be 1-5' });
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ error: 'Rating must be a whole number from 1 to 5' });
+  if (text !== undefined && typeof text !== 'string') return res.status(400).json({ error: 'Review text must be text' });
+  if (text && text.length > 1000) return res.status(400).json({ error: 'Review text is limited to 1000 characters' });
   if (!db.places.find(p => p.id === id)) return res.status(404).json({ error: 'Place not found' });
 
   const reviewId = db.reviews.length > 0 ? Math.max(...db.reviews.map(r => r.id)) + 1 : 1;
-  const review = { id: reviewId, place_id: id, author: author || req.user.username || 'Anonymous', rating, text: text || '', created_at: new Date().toISOString() };
+  const review = { id: reviewId, place_id: id, author: req.user.username, rating, text: (text || '').trim(), created_at: new Date().toISOString() };
   db.reviews.push(review);
   saveDb();
 

@@ -92,20 +92,15 @@ function renderPlaces(places, containerId) {
     const websiteEl = document.createElement('p');
     websiteEl.style.fontSize = '13px';
     websiteEl.style.margin = '6px 0';
-    if (p.website) {
-      websiteEl.innerHTML = `🔗 <a href="${p.website}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa">${p.website}</a>`;
-    } else {
-      websiteEl.textContent = '🔗 Website not available';
-    }
+    fillWebsite(websiteEl, p.website);
+    const link = websiteEl.querySelector('a');
+    if (link) link.style.color = '#60a5fa';
     node.appendChild(websiteEl);
 
     const rcont = node.querySelector('.reviews');
     if (p.reviews && p.reviews.length) {
       p.reviews.forEach(r => {
-        const d = document.createElement('div');
-        d.className = 'review-item';
-        d.innerHTML = `<strong>${r.author}</strong> — ${'★'.repeat(r.rating)}<div>${r.text || ''}</div>`;
-        rcont.appendChild(d);
+        rcont.appendChild(reviewItem(r));
       });
     } else {
       rcont.textContent = 'No reviews yet';
@@ -165,7 +160,7 @@ function showDetail(place) {
   
   const website = document.createElement('p');
   website.style.marginTop = '8px';
-  website.innerHTML = place.website ? `🔗 Website: <a href="${place.website}" target="_blank" rel="noopener noreferrer">${place.website}</a>` : '🔗 Website not available';
+  fillWebsite(website, place.website, '🔗 Website: ');
 
   const hoursBlock = document.createElement('div');
   hoursBlock.style.marginTop = '8px';
@@ -192,22 +187,19 @@ function showDetail(place) {
   const reviews = document.createElement('div');
   reviews.innerHTML = '<h3>Reviews</h3>';
   (place.reviews || []).forEach(r => {
-    const d = document.createElement('div');
-    d.className = 'review-item';
-    d.innerHTML = `<strong>${r.author}</strong> — ${'★'.repeat(r.rating)}<div>${r.text || ''}</div>`;
-    reviews.appendChild(d);
+    reviews.appendChild(reviewItem(r));
   });
 
   const form = document.createElement('form');
   form.className = 'review-form';
-  form.innerHTML = `<h3>Add a review</h3><input name="author" placeholder="Your name (optional)" /><select name="rating"><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select><textarea name="text" placeholder="Write about your experience"></textarea><div><button type="submit">Submit review</button> <button type="button" id="close-detail">Close</button></div>`;
+  form.innerHTML = `<h3>Add a review</h3><select name="rating"><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select><textarea name="text" placeholder="Write about your experience"></textarea><div><button type="submit">Submit review</button> <button type="button" id="close-detail">Close</button></div>`;
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const token = getToken();
     if (!token) { alert('You must be logged in to post a review.'); openAuth('login'); return; }
     const data = new FormData(form);
-    const body = { author: data.get('author'), rating: Number(data.get('rating')), text: data.get('text') };
+    const body = { rating: Number(data.get('rating')), text: data.get('text') }; // author = your account name (set by the server)
     const res = await authFetch(api(`/places/${place.id}/reviews`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) return alert('Error posting review');
     const updated = await fetch(api(`/places/${place.id}`)).then(r => r.json());
@@ -383,12 +375,12 @@ async function updateFavorites() {
       article.className = 'place favorite-card';
       article.innerHTML = `
         <div class="favorite-header">
-          <h3 class="name" style="flex: 1">${fav.address ? `${fav.name} | ${fav.address}` : fav.name}</h3>
+          <h3 class="name" style="flex: 1">${escHtml(fav.address ? `${fav.name} | ${fav.address}` : fav.name)}</h3>
           <button class="unstar-btn" data-place-id="${fav.id}" style="background:none;border:none;color:#ef4444;cursor:pointer;font-size:16px;padding:0;">✕</button>
         </div>
-        <div class="category" style="color:#9ca3af;font-size:13px">${fav.category}</div>
+        <div class="category" style="color:#9ca3af;font-size:13px">${escHtml(fav.category)}</div>
         <div class="rating">${fav.avgRating ? `${fav.avgRating} / 5` : 'No ratings'}</div>
-        <div class="description">${fav.description || ''}</div>
+        <div class="description">${escHtml(fav.description)}</div>
         <div style="margin-top:8px;display:flex;align-items:center;gap:8px;">
           <label for="rank-${fav.id}" style="font-size:12px;color:#d1d5db;">Rank:</label>
           <input type="number" id="rank-${fav.id}" class="rank-input" data-place-id="${fav.id}" value="${fav.rank}" min="1" max="999" style="width:60px;padding:4px;border:1px solid #4b5563;border-radius:4px;background:#1e293b;color:#e2e8f0;">
@@ -398,10 +390,7 @@ async function updateFavorites() {
       
       const rcont = article.querySelector('.reviews');
       (fav.reviews || []).forEach(r => {
-        const d = document.createElement('div');
-        d.className = 'review-item';
-        d.innerHTML = `<strong>${r.author}</strong> — ${'★'.repeat(r.rating)}<div>${r.text || ''}</div>`;
-        rcont.appendChild(d);
+        rcont.appendChild(reviewItem(r));
       });
       if (!fav.reviews || fav.reviews.length === 0) rcont.textContent = 'No reviews yet';
       
@@ -744,7 +733,43 @@ let currentPostId = null;   // tracks which post the comment modal is open for
 let pendingTags  = [];       // tagged usernames for compose
 
 function escHtml(str) {
-  return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+// Only http(s) URLs may become links (blocks javascript:, data: etc.).
+function safeUrl(url) {
+  try {
+    const u = new URL(String(url), window.location.origin);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch { return null; }
+}
+
+// "🔗 <a>url</a>" built with DOM APIs so venue data can't inject markup.
+function fillWebsite(el, url, label = '🔗 ') {
+  el.textContent = '';
+  const href = safeUrl(url);
+  if (!href) { el.textContent = '🔗 Website not available'; return el; }
+  el.append(label);
+  const a = document.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = url;
+  el.append(a);
+  return el;
+}
+
+// One review, rendered with textContent (review author/text are user input).
+function reviewItem(r) {
+  const d = document.createElement('div');
+  d.className = 'review-item';
+  const who = document.createElement('strong');
+  who.textContent = r.author;
+  const body = document.createElement('div');
+  body.textContent = r.text || '';
+  const stars = Math.max(0, Math.min(5, Math.round(Number(r.rating) || 0)));
+  d.append(who, ` — ${'★'.repeat(stars)}`, body);
+  return d;
 }
 
 async function loadMediaFeed() {
@@ -758,10 +783,12 @@ async function loadMediaFeed() {
         <h3 style="margin:0 0 8px;color:var(--neon-pink)">Log in to see the feed</h3>
         <p style="color:var(--muted);margin:0 0 16px;font-size:14px">Create an account or sign in to browse and post photos.</p>
         <div style="display:flex;gap:10px;justify-content:center">
-          <button onclick="openAuth('login')">Log In</button>
-          <button onclick="openAuth('register')" style="background:linear-gradient(135deg,var(--neon-purple),var(--neon-cyan))">Register</button>
+          <button data-auth="login">Log In</button>
+          <button data-auth="register" style="background:linear-gradient(135deg,var(--neon-purple),var(--neon-cyan))">Register</button>
         </div>
       </div>`;
+    // Handlers attached here, not via onclick="" attributes, which the Content-Security-Policy blocks.
+    container.querySelectorAll('[data-auth]').forEach(btn => btn.addEventListener('click', () => openAuth(btn.dataset.auth)));
     return;
   }
 
@@ -853,7 +880,8 @@ async function openPostModal(postId) {
 
   // Re-fetch full post
   try {
-    const res = await fetch(api('/media'));
+    const res = await authFetch(api('/media'));
+    if (!res.ok) return;
     const posts = await res.json();
     const post = posts.find(p => p.id === postId);
     if (!post) return;

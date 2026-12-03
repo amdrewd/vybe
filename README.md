@@ -22,7 +22,7 @@ What it includes
 - API: `GET /api/places`, `GET /api/places/:id`, `POST /api/places/:id/reviews`
 - Auth: `POST /api/register` (username, password) and `POST /api/login` (username, password). Posting reviews requires a Bearer token returned from login/register.
 Auth notes:
-- Registration requires email verification. The server will send a verification link to the supplied username (treated as email). In development, if no SMTP is configured, the verification link is logged to the console.
+- Email verification is currently **turned off**: new accounts can log in immediately. The verify endpoint below stays in place for when an email provider is configured.
 - Endpoints:
 	- `GET /api/verify-email?token=...` — verify a newly registered account.
 	- `POST /api/request-password-reset` — body `{ username }`. Sends a reset token link.
@@ -42,6 +42,17 @@ Environment variables for email sending (optional):
 - `BASE_URL` — base URL used when composing verification/reset links (default `http://localhost:3000`)
 - Simple age gate (client-side) that requires 18+
 - Seeded sample data on first run
+
+## Security
+
+- **Login tokens:** signed with `JWT_SECRET`. With `NODE_ENV=production` the server **refuses to start** unless `JWT_SECRET` is a random string of at least 32 characters. In development a missing secret is replaced by a temporary random one, so logins reset on restart.
+- **Rate limits:** login, registration, password reset and password change allow 10 attempts per 15 minutes per IP. The rest of the API allows 300 requests per 15 minutes. Behind a proxy or load balancer, set `TRUST_PROXY=1` so the limits see real client IPs.
+- **Headers:** `helmet` sets a Content-Security-Policy allowing only this site's scripts plus the OpenFreeMap tile server, and adds HSTS in production. Do not add inline `onclick=""` handlers or inline `<script>`: the policy blocks them.
+- **User content:** reviews, comments, captions and venue fields are rendered as text, never as HTML. A review's author is always the logged-in account.
+- **Uploads:** only JPEG, PNG, GIF and WebP up to 8 MB. The saved file extension comes from the checked file type, never from the uploaded file name.
+- **Accounts:** passwords need 8–72 characters. Usernames are 3–64 characters and unique regardless of capitalization. Renaming an account updates the name on its reviews, posts, likes, comments and tags.
+
+Production checklist: `NODE_ENV=production`, a strong `JWT_SECRET`, HTTPS, `TRUST_PROXY=1` behind a proxy, and a configured email provider before re-enabling email verification.
 
 ## Map
 

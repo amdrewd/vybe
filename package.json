@@ -22,6 +22,7 @@
     "nodemailer": "^10.6.3"
   },
   "devDependencies": {
+    "@duckdb/node-api": "2.0.1-r.1",
     "nodemon": "^2.0.22"
   }
 }

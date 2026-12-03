@@ -83,7 +83,26 @@ Each venue ends up as one of:
 | `address-match` | The venue isn't in OpenStreetMap, but its exact street address is, inside the city's venue area | moves the pin to that address |
 | `unverified` | Nothing could be confirmed | leaves the pin and sets `location_verified: false`; the app shows a "location not yet verified" note |
 
-The rules err on the side of caution: when in doubt, a venue is marked `unverified` rather than moved. An `address-match` confirms the *address*, not that the venue still operates there. For launch-quality data, use a licensed places source such as Google Places or Foursquare.
+The rules err on the side of caution: when in doubt, a venue is marked `unverified` rather than moved. An `address-match` confirms the *address*, not that the venue still operates there; the Overture step below checks that.
+
+## Venue details from open data
+
+Two more scripts fill in venue details from openly licensed sources. Both write a report first and change nothing until you add `--apply`, which updates `data/db.json` and the `server.js` seed.
+
+```bash
+npm install                                  # includes the dev-only @duckdb/node-api used below
+node scripts/overture-enrich.js [--apply]    # Overture Maps places: website, phone, closed, pin check
+node scripts/osm-hours.js [--apply]          # OpenStreetMap opening hours (Nominatim, 1 request/second)
+```
+
+- **`overture-enrich.js`** queries the free [Overture Maps](https://overturemaps.org) places release (no account needed) directly from its public S3 bucket with DuckDB. Venues match by name, a nightlife-type category, confidence ≥ 0.5 and distance. It adds `overture_id`, and fills `website`/`phone` when missing. It marks `closed: true` when Overture reports the place permanently closed, and fixes or confirms unverified pins. Set `OVERTURE_RELEASE=<release>` to use a newer Overture release.
+- **`osm-hours.js`** stores OpenStreetMap's `opening_hours` as `hours_text`. The detail view turns it into readable lines ("Mon-Thu 17:00-02:00") with a note that the hours come from OpenStreetMap.
+
+Last run (Overture `2026-11-18.0`): 88 venues linked to Overture, 18 pins confirmed or corrected, 25 venues given hours, **1 marked closed** (The Whig, Columbia), and **15 hidden**.
+
+**Hidden and closed venues.** `/api/places` leaves out venues with `hidden: true` or `closed: true`, so they disappear from lists and the map, but they stay in the data (and their reviews are kept). A venue is hidden when OpenStreetMap could not confirm its location *and* Overture has no matching place. That usually means it has closed or the name is wrong. To bring one back after checking it yourself, remove `hidden: true` from its line in the `server.js` seed and in `data/db.json` (or fix its name/address and re-run the scripts).
+
+**Why not Google Places or Foursquare?** Their API terms don't allow storing results (only place IDs), and Google Places content may only be shown on a Google map. Overture data (CDLA-Permissive-2.0 / Apache-2.0 / CC0) and OpenStreetMap data (ODbL) may be stored and used commercially with attribution. See [NOTICE.md](NOTICE.md) for the credits and license texts. Keep the "Venue data" credit line in the detail view.
 
 ## Publish for Google
 - Deploy the app to a public hosting provider and point your domain's DNS to that host. A local `localhost` address is not reachable by Google.
@@ -94,4 +113,4 @@ The rules err on the side of caution: when in doubt, a venue is marked `unverifi
 - Add user accounts and persistent moderation
 - Add photos, search ranking, and filters by neighborhood
 - Replace the JSON file with a hosted database (e.g. PostgreSQL) for production
-- Review the venues flagged in `scripts/geocode-report.json`
+- Review the 15 hidden venues and the remaining `location_verified: false` pins

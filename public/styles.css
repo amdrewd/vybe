@@ -1042,3 +1042,28 @@ textarea {
   color: var(--neon-yellow);
   margin: 0 0 8px;
 }
+.detail-closed {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ff6b6b;
+  background: rgba(255, 70, 70, 0.1);
+  border: 1px solid rgba(255, 70, 70, 0.4);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 6px 0 10px;
+}
+.data-source {
+  list-style: none;
+  margin-left: -18px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #9ca3af;
+}
+.data-credit {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.data-source a { color: #9ca3af; text-decoration: underline; }
+#detail-content a { color: var(--neon-cyan); }
+#detail-content .data-source a { color: #9ca3af; }

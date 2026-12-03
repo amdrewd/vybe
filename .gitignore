@@ -19,3 +19,7 @@ Thumbs.db
 scripts/.geocode-cache.json
 scripts/.audit-run.log
 scripts/geocode-report.json
+scripts/.overture-cache.json
+scripts/overture-report.json
+scripts/.osm-hours-cache.json
+scripts/osm-hours-report.json

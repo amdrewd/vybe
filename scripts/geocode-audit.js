@@ -26,6 +26,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { km, median, words, namesMatch } = require('./lib/match');
 
 const ROOT = path.join(__dirname, '..');
 const DB_FILE = path.join(ROOT, 'data', 'db.json');
@@ -81,30 +82,6 @@ async function request(params) {
 
 function saveCache() { fs.writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2)); }
 
-function km(lat1, lon1, lat2, lon2) {
-  const R = 6371, rad = d => d * Math.PI / 180;
-  const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-const median = xs => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
-
-// Names match when one is the start of the other and any extra words are generic
-// ("LIV" ~ "LIV Nightclub Miami", "Freetail Brewing" ~ "Freetail Brewing Company"), but
-// not when the shorter name is buried inside an unrelated one ("Drink" vs "LUCIE drink + dine",
-// "Foundation" vs "ETA Creative Arts Foundation", "The Mansion" vs "The Mansion On O Street").
-const GENERIC_WORDS = new Set(['nightclub', 'club', 'bar', 'lounge', 'pub', 'tavern', 'music', 'hall', 'drinks', 'drink',
-  'supply', 'and', 'co', 'company', 'brewing', 'brewery', 'restaurant', 'grill', 'cafe', 'bistro', 'social', 'kitchen']);
-const words = s => s.toLowerCase().replace(/\(.*?\)/g, ' ').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
-  .split(' ').filter(Boolean).filter((w, i) => !(i === 0 && w === 'the'));
-function namesMatch(placeName, hitName, city = '') {
-  const a = words(placeName), b = words(hitName || '');
-  if (!a.length || !b.length) return false;
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  if (!short.every((w, i) => long[i] === w)) return false;
-  const cityWords = new Set(words(city));
-  return long.slice(short.length).every(w => GENERIC_WORDS.has(w) || cityWords.has(w));
-}
 
 // A name match only counts if OSM says the feature is a nightlife-type venue
 // (otherwise "Omnia" matches "Omnia Pharmacy", "Foundation" matches a memorial, ...).
@@ -298,7 +275,9 @@ function apply(db, rows) {
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
 
   // Seed in server.js: one place per line, `{ id: N, name: ..., address: '...', lat: X, lon: Y, ... }`
-  const lines = fs.readFileSync(SERVER_FILE, 'utf8').split('\n');
+  const raw = fs.readFileSync(SERVER_FILE, 'utf8');
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n'; // keep the file's line endings
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
   let patched = 0;
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(/^\s*\{ id: (\d+), name: /);
@@ -315,7 +294,7 @@ function apply(db, rows) {
     if (r.result === 'unverified') line = line.replace(/ \}(,?)\s*$/, ', location_verified: false }$1');
     if (line !== before) { lines[i] = line; patched++; }
   }
-  fs.writeFileSync(SERVER_FILE, lines.join('\n'));
+  fs.writeFileSync(SERVER_FILE, lines.join(eol));
 
   const fixed = rows.filter(r => r.fix).length;
   console.log(`\nApplied: ${fixed} pin fixes (${rows.filter(r => r.fix && r.fix.address).length} with corrected addresses), ` +

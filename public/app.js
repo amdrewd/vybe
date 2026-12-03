@@ -168,7 +168,18 @@ function showDetail(place) {
   const hoursList = document.createElement('ul');
   hoursList.style.paddingLeft = '18px';
 
-  if (place.hours) {
+  if (place.hours_text) {
+    formatOsmHours(place.hours_text).forEach(line => {
+      const li = document.createElement('li');
+      li.style.fontSize = '13px';
+      li.textContent = line;
+      hoursList.appendChild(li);
+    });
+    const src = document.createElement('li');
+    src.className = 'data-source';
+    src.textContent = place.hours_source === 'openstreetmap' ? 'Hours from OpenStreetMap — may change; check with the venue' : 'Hours may change; check with the venue';
+    hoursList.appendChild(src);
+  } else if (place.hours) {
     Object.entries(place.hours).forEach(([day, range]) => {
       const li = document.createElement('li');
       li.style.fontSize = '13px';
@@ -213,9 +224,26 @@ function showDetail(place) {
   container.appendChild(address);
   container.appendChild(desc);
   container.appendChild(website);
+  if (place.phone) {
+    const phone = document.createElement('p');
+    phone.style.margin = '4px 0';
+    phone.append('📞 ');
+    const tel = document.createElement('a');
+    tel.href = 'tel:' + String(place.phone).replace(/[^+\d]/g, '');
+    tel.textContent = formatPhone(place.phone);
+    phone.append(tel);
+    container.appendChild(phone);
+  }
+  if (place.closed) {
+    const closed = document.createElement('p');
+    closed.className = 'detail-closed';
+    closed.textContent = '⛔ Permanently closed (reported by Overture Maps)';
+    container.insertBefore(closed, container.children[1] || null);
+  }
   container.appendChild(hoursBlock);
   container.appendChild(reviews);
   container.appendChild(form);
+  container.appendChild(dataCredit(place));
 
   modal.classList.remove('hidden');
   el('#close-detail').addEventListener('click', () => modal.classList.add('hidden'));
@@ -757,6 +785,43 @@ function fillWebsite(el, url, label = '🔗 ') {
   a.textContent = url;
   el.append(a);
   return el;
+}
+
+// OpenStreetMap opening_hours ("Mo-Th 16:00-02:00; Fr,Sa 16:00-03:00") → readable lines.
+function formatOsmHours(text) {
+  const DAYS = { Mo: 'Mon', Tu: 'Tue', We: 'Wed', Th: 'Thu', Fr: 'Fri', Sa: 'Sat', Su: 'Sun', PH: 'Holidays' };
+  if (String(text).trim() === '24/7') return ['Open 24 hours, every day'];
+  return String(text)
+    .split(/;\s*|(?<=\d|\boff|")\s*,\s*(?=(?:Mo|Tu|We|Th|Fr|Sa|Su|PH)\b)|\s*\|\|\s*/)
+    .map(part => part.trim()).filter(Boolean)
+    .map(part => part
+      .replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, d => DAYS[d])
+      .replace(/\boff\b/g, 'closed')
+      .replace(/\b(2[4-9]):(\d\d)\b/g, (m, h, mm) => `${String(h - 24).padStart(2, '0')}:${mm}`) // 25:00 → 01:00 (next day)
+      .replace(/"([^"]*)"/g, '($1)')
+      .replace(/,(?=\S)/g, ', '));
+}
+
+// "+18039318852" → "(803) 931-8852"; other formats are shown as given.
+function formatPhone(p) {
+  const d = String(p).replace(/\D/g, '');
+  const us = d.length === 11 && d[0] === '1' ? d.slice(1) : d.length === 10 ? d : null;
+  return us ? `(${us.slice(0, 3)}) ${us.slice(3, 6)}-${us.slice(6)}` : String(p);
+}
+
+// Credit line for venue data (required by the OpenStreetMap ODbL and Overture licenses). Every pin was
+// checked against OpenStreetMap; Overture is credited when the venue is linked to an Overture place.
+function dataCredit(place) {
+  const p = document.createElement('p');
+  p.className = 'data-source data-credit';
+  const link = (href, text) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; return a; };
+  p.append('Venue data: ');
+  if (place.overture_id || place.location_source === 'overture') {
+    p.append(link('https://docs.overturemaps.org/attribution/', 'Overture Maps Foundation'), ' · ');
+  }
+  p.append(link('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors'), ' · ');
+  p.append(link('https://github.com/amdrewd/vybe/blob/main/NOTICE.md', 'licenses'));
+  return p;
 }
 
 // One review, rendered with textContent (review author/text are user input).

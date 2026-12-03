@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Secrets — never commit
+.env
+
+# Local runtime data (user accounts, reviews, posts). The server reseeds places on first run.
+data/db.json
+
+# User-uploaded images
+public/uploads/*
+!public/uploads/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db

@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>VYBE — Find Places for a Good Night</title>
+    <meta name="description" content="Discover nightlife spots, browse clubs and bars, and find places for a good night out with VYBE." />
+    <meta name="robots" content="index, follow" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="VYBE" />
+    <meta property="og:title" content="VYBE — Find Places for a Good Night" />
+    <meta property="og:description" content="Discover nightlife spots, browse clubs and bars, and find places for a good night out with VYBE." />
+    <link rel="stylesheet" href="/styles.css" />
+
+  </head>
+  <body>
+    <div id="age-gate" class="modal">
+      <div class="modal-content">
+        <h2>Are you 18 or older?</h2>
+        <p>This site is for 18+ users. Please confirm your age to continue.</p>
+        <div class="buttons">
+          <button id="age-yes">Yes, I am 18+</button>
+          <button id="age-no">No</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="app">
+      <header class="app-header">
+        <h1>VYBE</h1>
+        <div class="header-right">
+          <!-- Inline search -->
+          <div class="header-search">
+            <input id="header-search-input" placeholder="Search venues…" autocomplete="off" />
+            <select id="header-category">
+              <option value="">All</option>
+              <option>Club</option>
+              <option>Bar</option>
+            </select>
+          </div>
+          <!-- Hamburger -->
+          <button id="hamburger-btn" aria-label="Menu" aria-expanded="false">
+            <span></span><span></span><span></span>
+          </button>
+        </div>
+        <!-- Dropdown menu -->
+        <div id="hamburger-menu" class="hamburger-menu hidden">
+          <div id="menu-user-badge" class="menu-user-badge"></div>
+          <button id="login-btn" class="menu-item">Log in</button>
+          <button id="register-btn" class="menu-item">Register</button>
+          <button id="logout-btn" class="menu-item" style="display:none">Logout</button>
+          <button id="settings-btn" class="menu-item" style="display:none">⚙️ Settings</button>
+        </div>
+      </header>
+
+      <main class="tabs-container">
+        <!-- Tab 0: Media Feed -->
+        <section id="tab-media" class="tab-content active">
+          <div class="media-header">
+            <h2>Feed</h2>
+            <button id="new-post-btn">📸 Post</button>
+          </div>
+          <div id="media-feed" class="media-feed"></div>
+        </section>
+
+        <!-- Tab 1: Nearby Places -->
+        <section id="tab-nearby" class="tab-content">
+          <h2>Nearby Places</h2>
+          <div class="city-selector">
+            <label for="city-select">Pick a city:</label>
+            <select id="city-select">
+              <option value="">🌍 All Cities</option>
+              <option value="Atlanta">🍑 Atlanta</option>
+              <option value="Austin">🎸 Austin</option>
+              <option value="Boston">🏛️ Boston</option>
+              <option value="Chicago">🌆 Chicago</option>
+              <option value="Columbia">🌳 Columbia</option>
+              <option value="Dallas">⭐ Dallas</option>
+              <option value="Denver">🏔️ Denver</option>
+              <option value="Houston">🚀 Houston</option>
+              <option value="Las Vegas">🎰 Las Vegas</option>
+              <option value="Long Island">🌊 Long Island</option>
+              <option value="Los Angeles">🌴 Los Angeles</option>
+              <option value="Miami">🌊 Miami</option>
+              <option value="Minneapolis">🏒 Minneapolis</option>
+              <option value="Nashville">🎶 Nashville</option>
+              <option value="New Orleans">🎷 New Orleans</option>
+              <option value="New York">🗽 New York</option>
+              <option value="Philadelphia">🔔 Philadelphia</option>
+              <option value="Phoenix">🌵 Phoenix</option>
+              <option value="Pittsburgh">🏔️ Pittsburgh</option>
+              <option value="Portland">🌲 Portland</option>
+              <option value="San Antonio">🌵 San Antonio</option>
+              <option value="San Diego">🌊 San Diego</option>
+              <option value="San Francisco">🌉 San Francisco</option>
+              <option value="Seattle">🌧️ Seattle</option>
+              <option value="Tampa">🏝️ Tampa</option>
+              <option value="Washington DC">🏛️ Washington DC</option>
+            </select>
+          </div>
+          <div class="location-controls">
+            <input id="location-input" placeholder="Enter coordinates (lat,lon)" />
+            <button id="location-btn">📍 Use GPS</button>
+          </div>
+          <div id="distance-filter">Filter by distance: <input id="distance-range" type="range" min="1" max="100" value="30" /> <span id="distance-text">30 km</span></div>
+          <section id="nearby-places" class="places"></section>
+        </section>
+
+        <!-- Tab 2: Search -->
+        <section id="tab-search" class="tab-content">
+          <h2>Search</h2>
+          <div class="search-controls">
+            <input id="search" placeholder="Search places or description" />
+            <select id="category">
+              <option value="">All categories</option>
+              <option>Club</option>
+              <option>Bar</option>
+            </select>
+            <button id="search-btn">Search</button>
+          </div>
+          <section id="search-places" class="places"></section>
+        </section>
+
+        <!-- Tab 3: My Reviews -->
+        <section id="tab-reviews" class="tab-content">
+          <h2>My Reviews</h2>
+          <div id="my-reviews" class="reviews-list"></div>
+        </section>
+
+        <!-- Tab 4: Favorites -->
+        <section id="tab-favorites" class="tab-content">
+          <h2>❤️ My Favorites</h2>
+          <div id="favorites-list" class="places"></div>
+        </section>
+
+        <!-- Tab 5: Profile -->
+        <section id="tab-profile" class="tab-content">
+          <h2>Profile</h2>
+          <div id="profile-content" class="profile-card">
+            <p>Log in to see your profile.</p>
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Tab Navigation -->
+      <nav class="tab-nav">
+        <button class="tab-button active" data-tab="media">📸 Feed</button>
+        <button class="tab-button" data-tab="nearby">🏠 Nearby</button>
+        <button class="tab-button" data-tab="reviews">⭐ Reviews</button>
+        <button class="tab-button" data-tab="favorites">❤️ Favorites</button>
+        <button class="tab-button" data-tab="profile">👤 Profile</button>
+      </nav>
+    </div>
+
+    <template id="place-tpl">
+      <article class="place">
+        <h3 class="name"></h3>
+        <div class="meta"><span class="category"></span> • <span class="rating"></span></div>
+        <p class="description"></p>
+        <div class="reviews"></div>
+        <div class="actions">
+          <button class="view">View</button>
+        </div>
+      </article>
+    </template>
+
+    <template id="review-item-tpl">
+      <div class="my-review-item">
+        <h4 class="place-name"></h4>
+        <div class="rating"></div>
+        <p class="text"></p>
+        <small class="date"></small>
+      </div>
+    </template>
+
+    <div id="detail-modal" class="modal hidden">
+      <div class="modal-content" id="detail-content"></div>
+    </div>
+
+    <div id="auth-modal" class="modal hidden">
+      <div class="modal-content" id="auth-content">
+        <h2 id="auth-title">Log in</h2>
+        <form id="auth-form">
+          <input name="username" placeholder="Username" required />
+          <input name="password" type="password" placeholder="Password" required />
+          <div style="display:flex;gap:8px;align-items:center"><button type="submit">Submit</button> <button type="button" id="auth-close">Close</button> <a href="#" id="forgot-password-link">Forgot password?</a></div>
+        </form>
+      </div>
+    </div>
+
+    <div id="reset-modal" class="modal hidden">
+      <div class="modal-content">
+        <h2>Password reset</h2>
+        <div id="reset-step1">
+          <p>Enter your username to receive a reset token via email (or console in dev).</p>
+          <form id="reset-request-form"><input name="username" placeholder="Username" required /><div><button>Request reset</button> <button type="button" id="reset-close">Close</button></div></form>
+        </div>
+        <hr />
+        <div id="reset-step2">
+          <p>If you have a token, enter it with a new password.</p>
+          <form id="reset-perform-form"><input name="token" placeholder="Reset token" required /><input name="newPassword" type="password" placeholder="New password" required /><div><button>Reset password</button></div></form>
+        </div>
+      </div>
+    </div>
+
+    <div id="settings-modal" class="modal hidden">
+      <div class="modal-content">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+          <h2 style="margin:0">Settings</h2>
+          <button type="button" id="settings-close" style="background:transparent;border:none;color:#9ca3af;font-size:20px;cursor:pointer">✕</button>
+        </div>
+        
+        <div style="border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:12px;margin-bottom:12px">
+          <h3 style="margin:0 0 12px 0;font-size:14px">Change Username</h3>
+          <form id="change-username-form">
+            <input id="new-username" name="newUsername" placeholder="New username" required style="width:100%;margin-bottom:8px" />
+            <button type="submit" style="width:100%">Update Username</button>
+          </form>
+        </div>
+
+        <div style="border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:12px;margin-bottom:12px">
+          <h3 style="margin:0 0 12px 0;font-size:14px">Change Password</h3>
+          <form id="change-password-form">
+            <input id="current-password" name="currentPassword" type="password" placeholder="Current password" required style="width:100%;margin-bottom:8px" />
+            <input id="new-password" name="newPassword" type="password" placeholder="New password" required style="width:100%;margin-bottom:8px" />
+            <input id="confirm-password" name="confirmPassword" type="password" placeholder="Confirm password" required style="width:100%;margin-bottom:8px" />
+            <button type="submit" style="width:100%">Update Password</button>
+          </form>
+        </div>
+
+        <div style="padding-top:12px">
+          <h3 style="margin:0 0 12px 0;font-size:14px">Account Info</h3>
+          <p style="margin:0;font-size:13px;color:#9ca3af"><strong>Username:</strong> <span id="settings-username"></span></p>
+          <p style="margin:8px 0 0 0;font-size:13px;color:#9ca3af"><strong>Member since:</strong> <span id="settings-joined"></span></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Compose Post Modal ── -->
+    <div id="compose-modal" class="modal hidden">
+      <div class="modal-content compose-modal-content">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+          <h2 style="margin:0;color:var(--neon-pink)">New Post</h2>
+          <button type="button" id="compose-close" style="background:transparent;border:none;color:#9ca3af;font-size:22px;cursor:pointer">✕</button>
+        </div>
+
+        <!-- Image preview / picker -->
+        <div id="image-drop-zone" class="image-drop-zone">
+          <input type="file" id="post-image" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none" />
+          <div id="image-preview-wrap">
+            <img id="image-preview" src="" alt="" style="display:none;max-height:220px;border-radius:8px;width:100%;object-fit:cover" />
+            <div id="image-placeholder" class="image-placeholder">
+              <span style="font-size:36px">📷</span>
+              <p>Tap to choose a photo</p>
+            </div>
+          </div>
+        </div>
+
+        <textarea id="post-caption" placeholder="What's the vybe tonight? #hashtags welcome…" style="margin-top:12px;width:100%;min-height:80px;resize:vertical"></textarea>
+
+        <!-- Location / venue picker -->
+        <div style="margin-top:10px">
+          <label style="font-size:12px;color:var(--neon-cyan);font-weight:600">📍 Tag a venue</label>
+          <select id="post-place" style="width:100%;margin-top:6px">
+            <option value="">No venue tagged</option>
+          </select>
+        </div>
+
+        <!-- Tag friends -->
+        <div style="margin-top:10px">
+          <label style="font-size:12px;color:var(--neon-cyan);font-weight:600">👥 Tag friends</label>
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <input id="tag-search" placeholder="Search username…" style="flex:1" autocomplete="off" />
+            <button type="button" id="tag-add-btn">Add</button>
+          </div>
+          <div id="tag-suggestions" class="tag-suggestions"></div>
+          <div id="tagged-chips" class="tagged-chips"></div>
+        </div>
+
+        <button id="submit-post-btn" style="width:100%;margin-top:14px;background:linear-gradient(135deg,var(--neon-pink),var(--neon-purple))">Share Post</button>
+      </div>
+    </div>
+
+    <!-- ── Post Detail / Comments Modal ── -->
+    <div id="post-modal" class="modal hidden">
+      <div class="modal-content post-detail-content">
+        <button type="button" id="post-modal-close" style="float:right;background:transparent;border:none;color:#9ca3af;font-size:22px;cursor:pointer;margin-bottom:8px">✕</button>
+        <div id="post-detail-body"></div>
+        <div id="post-comments-list" style="margin-top:12px;max-height:200px;overflow-y:auto"></div>
+        <form id="add-comment-form" style="display:flex;gap:6px;margin-top:10px">
+          <input id="comment-input" placeholder="Add a comment…" style="flex:1" required />
+          <button type="submit">Post</button>
+        </form>
+      </div>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

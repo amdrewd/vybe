@@ -1,0 +1,767 @@
+require('dotenv').config();
+const path = require('path');
+const fs = require('fs');
+const express = require('express');
+const bodyParser = require('body-parser');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+const nodemailer = require('nodemailer');
+const crypto = require('crypto');
+const multer = require('multer');
+
+// Media uploads — store images in public/uploads
+const uploadsDir = path.join(__dirname, 'public', 'uploads');
+if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, uploadsDir),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+    cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
+  }
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: 8 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (/^image\/(jpeg|png|gif|webp)$/.test(file.mimetype)) cb(null, true);
+    else cb(new Error('Only image files are allowed'));
+  }
+});
+
+const sendgrid = process.env.SENDGRID_API_KEY ? require('@sendgrid/mail') : null;
+if (sendgrid) sendgrid.setApiKey(process.env.SENDGRID_API_KEY);
+const mailgunClient = (process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN) ? require('mailgun-js')({ apiKey: process.env.MAILGUN_API_KEY, domain: process.env.MAILGUN_DOMAIN }) : null;
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
+
+app.use(bodyParser.json());
+
+function getPublicBaseUrl() {
+  try {
+    const url = new URL(process.env.BASE_URL || '');
+    if (!['http:', 'https:'].includes(url.protocol) || ['localhost', '127.0.0.1', '::1'].includes(url.hostname)) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+app.get('/robots.txt', (req, res) => {
+  const baseUrl = getPublicBaseUrl();
+  res.type('text/plain');
+  if (!baseUrl) return res.send('User-agent: *\nDisallow: /\n');
+  return res.send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${baseUrl}/sitemap.xml\n`);
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const baseUrl = getPublicBaseUrl();
+  if (!baseUrl) return res.sendStatus(404);
+  res.type('application/xml');
+  return res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${baseUrl}/</loc></url></urlset>`);
+});
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+const dataDir = path.join(__dirname, 'data');
+const dbFile = path.join(dataDir, 'db.json');
+
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+
+let db = { places: [], reviews: [], users: [], media: [] };
+
+function normalizePlacesMetadata() {
+  const defaultHours = {
+    monday: '17:00 - 02:00',
+    tuesday: '17:00 - 02:00',
+    wednesday: '17:00 - 02:00',
+    thursday: '17:00 - 03:00',
+    friday: '17:00 - 04:00',
+    saturday: '15:00 - 04:00',
+    sunday: '15:00 - 02:00'
+  };
+
+  function slugify(str) {
+    return str.toString().toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+
+  db.places = db.places.map(place => ({
+    ...place,
+    website: place.website || `https://vybenightlife.com/${slugify(place.city)}/${slugify(place.name)}`,
+    hours: place.hours || defaultHours
+  }));
+}
+
+function loadDb() {
+  if (fs.existsSync(dbFile)) {
+    try {
+      db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
+      normalizePlacesMetadata();
+    } catch (e) {
+      console.error('Error loading db:', e);
+    }
+  }
+}
+
+function saveDb() {
+  fs.writeFileSync(dbFile, JSON.stringify(db, null, 2));
+}
+
+function seedDb() {
+  if (db.places.length === 0) {
+    db.places = [
+      // NYC (5)
+      { id: 1, name: 'Marquee', category: 'Club', description: 'Massive DJ club in Chelsea with rotating lineups', address: '289 10th Ave, New York, NY', lat: 40.7480, lon: -74.0047, city: 'New York', website: 'https://www.marqueeny.com' },
+      { id: 2, name: 'Lavo', category: 'Club', description: 'Italian nightclub with rooftop bar', address: '39 E 58th St, New York, NY', lat: 40.7394, lon: -73.9896, city: 'New York', website: 'https://www.lavony.com' },
+      { id: 3, name: 'Gotham Rooftop Bar', category: 'Bar', description: 'Rooftop bar with Empire State Building views', address: '1 Libra Ln, New York, NY', lat: 40.7489, lon: -73.9680, city: 'New York', website: 'https://www.gothambarandgrill.com' },
+      { id: 4, name: 'Please Don\'t Tell (PDT)', category: 'Bar', description: 'Speakeasy hidden behind a phone booth', address: '113 St Marks Pl, New York, NY', lat: 40.7272, lon: -73.9898, city: 'New York', website: 'https://www.pdtnyc.com' },
+      { id: 5, name: 'Juniper & Ivy', category: 'Bar', description: 'Craft cocktails and beer selection in Brooklyn', address: '60 Van Dyke St, Brooklyn, NY', lat: 40.7236, lon: -73.9521, city: 'New York', website: 'https://www.juniperandivy.com' },
+      // LA (6)
+      { id: 6, name: 'Academy LA', category: 'Club', description: 'State-of-the-art nightclub with A-list DJs', address: '6021 Hollywood Blvd, Los Angeles, CA', lat: 34.0997, lon: -118.2642, city: 'Los Angeles', website: 'https://www.academyla.com' },
+      { id: 7, name: 'Catch', category: 'Club', description: 'Rooftop nightclub in West Hollywood', address: '8000 Sunset Blvd, Los Angeles, CA', lat: 34.0784, lon: -118.3852, city: 'Los Angeles', website: 'https://www.catchrest.com' },
+      { id: 8, name: 'Skybar at Mondrian', category: 'Bar', description: 'Iconic rooftop lounge with pool', address: '8440 Sunset Blvd, Los Angeles, CA', lat: 34.0778, lon: -118.3856, city: 'Los Angeles', website: 'https://www.mondrianhotel.com/en/dining/skybar' },
+      { id: 9, name: 'The Ritz-Carlton Bar', category: 'Bar', description: 'Luxury cocktail bar with city views', address: '900 W Olympic Blvd, Los Angeles, CA', lat: 34.0195, lon: -118.4912, city: 'Los Angeles', website: 'https://www.ritzcarlton.com/en/hotels/california/los-angeles/dining' },
+      { id: 10, name: 'Perch', category: 'Bar', description: 'French restaurant and bar in Downtown LA', address: '558 S Spring St, Los Angeles, CA', lat: 34.0521, lon: -118.2430, city: 'Los Angeles', website: 'https://www.perchla.com' },
+      { id: 11, name: 'Sound', category: 'Club', description: 'Intimate dance club with house music', address: '1642 N Las Palmas Ave, Los Angeles, CA', lat: 34.1019, lon: -118.3306, city: 'Los Angeles', website: 'https://www.soundnightclub.com' },
+      // Chicago (7)
+      { id: 12, name: 'Cubic', category: 'Club', description: 'Ultra-modern nightclub in River North', address: '311 N Armitage Ave, Chicago, IL', lat: 41.8881, lon: -87.6298, city: 'Chicago', website: 'https://www.cubicclub.com' },
+      { id: 13, name: 'Foundation', category: 'Club', description: 'High-energy dance club with live music', address: '69 E Lake St, Chicago, IL', lat: 41.8841, lon: -87.6298, city: 'Chicago', website: 'https://www.foundationchicago.com' },
+      { id: 14, name: '161 Brewing Co.', category: 'Bar', description: 'Craft brewery bar with Chicago views', address: '161 N Canal St, Chicago, IL', lat: 41.8847, lon: -87.6233, city: 'Chicago', website: 'https://www.161brewing.com' },
+      { id: 15, name: 'The Signature Lounge', category: 'Bar', description: '86th floor rooftop bar', address: '875 N Michigan Ave, Chicago, IL', lat: 41.8789, lon: -87.6359, city: 'Chicago', website: 'https://www.signatureroom.com' },
+      { id: 16, name: 'Dive Bar', category: 'Bar', description: 'Casual dive bar with great vibe', address: '732 N Clark St, Chicago, IL', lat: 41.8801, lon: -87.6278, city: 'Chicago', website: 'https://www.divebarchicago.com' },
+      { id: 17, name: 'Green Door Tavern', category: 'Bar', description: 'Historic bar with craft cocktails', address: '678 N Orleans St, Chicago, IL', lat: 41.8904, lon: -87.6330, city: 'Chicago', website: 'https://www.greendoorchicago.com' },
+      { id: 18, name: 'Stereo Nightclub', category: 'Club', description: 'High-energy dance club in River North', address: '2040 N Milwaukee Ave, Chicago, IL', lat: 41.9187, lon: -87.6876, city: 'Chicago', website: 'https://www.stereonightclubchicago.com' },
+      // Miami (6)
+      { id: 19, name: 'Liv', category: 'Club', description: 'Ultra-premium nightclub in South Beach', address: '4441 Collins Ave, Miami Beach, FL', lat: 25.7907, lon: -80.1300, city: 'Miami', website: 'https://www.livnightclub.com' },
+      { id: 20, name: 'Story', category: 'Club', description: 'Multi-sensory nightclub with world-class DJs', address: '136 Collins Ave, Miami Beach, FL', lat: 25.7808, lon: -80.1279, city: 'Miami', website: 'https://www.storymiami.com' },
+      { id: 21, name: 'Broken Shaker', category: 'Bar', description: 'Award-winning craft cocktail bar', address: '4441 Collins Ave, Miami Beach, FL', lat: 25.7907, lon: -80.1300, city: 'Miami', website: 'https://www.brokenshaker.com' },
+      { id: 22, name: 'Sweet Liberty', category: 'Bar', description: 'Speakeasy bar with vintage charm', address: '237 14th St, Miami Beach, FL', lat: 25.7915, lon: -80.1322, city: 'Miami', website: 'https://www.sweetliberty.com' },
+      { id: 23, name: 'Juvia', category: 'Bar', description: 'Pan-Latin rooftop lounge', address: '318 E 55th St, Miami Beach, FL', lat: 25.7828, lon: -80.1304, city: 'Miami', website: 'https://www.juviamiami.com' },
+      { id: 24, name: 'The Void', category: 'Club', description: 'Underground electronic music club', address: '50 NE 11th St, Miami, FL', lat: 25.7680, lon: -80.1885, city: 'Miami', website: 'https://www.thevoidmiami.com' },
+      // Austin (6)
+      { id: 25, name: 'Nightcap', category: 'Club', description: 'Hip nightclub on Rainey Street', address: '405 Rainey St, Austin, TX', lat: 30.2699, lon: -97.7391, city: 'Austin' },
+      { id: 26, name: 'Rusty Tap', category: 'Club', description: 'Live music venue and dance club', address: '512 San Jacinto Blvd, Austin, TX', lat: 30.2737, lon: -97.7349, city: 'Austin' },
+      { id: 27, name: 'Midnight Cowboy', category: 'Bar', description: 'Western-themed bar on 6th Street', address: '415 E 6th St, Austin, TX', lat: 30.2667, lon: -97.7373, city: 'Austin' },
+      { id: 28, name: 'The Carpenters', category: 'Bar', description: 'Craft beer bar in South Congress', address: '1110 S Congress Ave, Austin, TX', lat: 30.2596, lon: -97.7604, city: 'Austin' },
+      { id: 29, name: 'Paradox Bar', category: 'Bar', description: 'Craft cocktails near the river', address: '311 E 5th St, Austin, TX', lat: 30.2672, lon: -97.7405, city: 'Austin' },
+      { id: 30, name: 'Sahara Lounge', category: 'Club', description: 'Exotic dance club with top DJs', address: '204 E 6th St, Austin, TX', lat: 30.2652, lon: -97.7380, city: 'Austin' },
+      // Denver (6)
+      { id: 31, name: 'Beta Nightclub', category: 'Club', description: 'Premier electronic music venue', address: '1909 Blake St, Denver, CO', lat: 39.7528, lon: -104.9975, city: 'Denver' },
+      { id: 32, name: 'Foundation', category: 'Club', description: 'Industrial nightclub with live DJs', address: '1434 Larimer St, Denver, CO', lat: 39.7568, lon: -104.9914, city: 'Denver' },
+      { id: 33, name: 'LoDo Wine Bar', category: 'Bar', description: 'Upscale wine and cocktail bar', address: '1430 Blake St, Denver, CO', lat: 39.7518, lon: -104.9993, city: 'Denver' },
+      { id: 34, name: 'The Source Market Hall', category: 'Bar', description: 'Craft beer and food hall', address: '3350 Brighton Blvd, Denver, CO', lat: 39.7688, lon: -104.9803, city: 'Denver' },
+      { id: 35, name: 'Steuben\'s Food Service', category: 'Bar', description: 'Elevated pub with craft cocktails', address: '17th Ave, Denver, CO', lat: 39.7391, lon: -104.9794, city: 'Denver' },
+      { id: 36, name: 'Church', category: 'Club', description: 'Historic nightclub with great acoustics', address: '1160 Broadway, Denver, CO', lat: 39.7434, lon: -104.9877, city: 'Denver' },
+      // Las Vegas (7)
+      { id: 37, name: 'Omnia', category: 'Club', description: 'Ultra-premium nightclub with world-famous DJs', address: '3600 S Las Vegas Blvd, Las Vegas, NV', lat: 36.1627, lon: -115.1426, city: 'Las Vegas', website: 'https://www.omnianightclub.com' },
+      { id: 38, name: 'Hakkasan', category: 'Club', description: 'Asian-themed nightclub and restaurant', address: '3799 S Las Vegas Blvd, Las Vegas, NV', lat: 36.1739, lon: -115.1490, city: 'Las Vegas', website: 'https://www.hakkasan.com' },
+      { id: 39, name: 'Marquee', category: 'Club', description: 'Three-level nightclub with rooftop pool', address: '3930 S Las Vegas Blvd, Las Vegas, NV', lat: 36.1792, lon: -115.1520, city: 'Las Vegas', website: 'https://www.marqueelasvegas.com' },
+      { id: 40, name: 'Chandelier Bar', category: 'Bar', description: 'Luxurious lounge with cocktails', address: '3600 S Las Vegas Blvd, Las Vegas, NV', lat: 36.1627, lon: -115.1426, city: 'Las Vegas', website: 'https://www.cosmopolitanlasvegas.com' },
+      { id: 41, name: 'The Peppermill Restaurant & Fireside Lounge', category: 'Bar', description: 'Classic Vegas bar with fireside seating', address: '2985 S Las Vegas Blvd, Las Vegas, NV', lat: 36.1493, lon: -115.1369, city: 'Las Vegas', website: 'https://www.peppermilllasvegas.com' },
+      { id: 42, name: 'Fremont Street Experience', category: 'Bar', description: 'Historic downtown Vegas nightlife district', address: 'Fremont Street, Las Vegas, NV', lat: 36.1656, lon: -115.1428, city: 'Las Vegas', website: 'https://www.vegasexperience.com' },
+      { id: 43, name: 'Commonwealth', category: 'Club', description: 'Downtown Vegas nightclub and bar', address: '525 E Fremont St, Las Vegas, NV', lat: 36.1676, lon: -115.1388, city: 'Las Vegas', website: 'https://www.commonwealthlv.com' },
+      // San Francisco (6)
+      { id: 44, name: 'Top of the Mark', category: 'Bar', description: '19th floor bar with Golden Gate views', address: '999 California St, San Francisco, CA', lat: 37.7919, lon: -122.4056, city: 'San Francisco' },
+      { id: 45, name: 'The Endup', category: 'Club', description: '24-hour dance club in SOMA', address: '401 6th St, San Francisco, CA', lat: 37.7764, lon: -122.4081, city: 'San Francisco' },
+      { id: 46, name: 'Zeitgeist', category: 'Bar', description: 'Beer garden with outdoor seating', address: '199 Valencia St, San Francisco, CA', lat: 37.7736, lon: -122.4202, city: 'San Francisco' },
+      { id: 47, name: 'The Irish Bank', category: 'Bar', description: 'Historic Irish pub', address: '10 Mark Ln, San Francisco, CA', lat: 37.7906, lon: -122.4038, city: 'San Francisco' },
+      { id: 48, name: 'Mighty', category: 'Club', description: 'Underground nightclub in SOMA', address: '119 Utah St, San Francisco, CA', lat: 37.7688, lon: -122.3998, city: 'San Francisco' },
+      { id: 49, name: 'Vesuvio Cafe', category: 'Bar', description: 'Historic bar frequented by writers', address: '255 Columbus Ave, San Francisco, CA', lat: 37.8002, lon: -122.4081, city: 'San Francisco' },
+      // Seattle (6)
+      { id: 50, name: 'Q Nightclub', category: 'Club', description: 'Three-level dance club with multiple bars', address: '1426 E Olive Way, Seattle, WA', lat: 47.6156, lon: -122.3235, city: 'Seattle' },
+      { id: 51, name: 'Foundation', category: 'Club', description: 'Industrial nightclub in Capitol Hill', address: '109 E Pine St, Seattle, WA', lat: 47.6148, lon: -122.3188, city: 'Seattle' },
+      { id: 52, name: 'Kremwerk', category: 'Club', description: 'Multi-venue nightclub complex', address: '1912 E Olive Way, Seattle, WA', lat: 47.6189, lon: -122.3130, city: 'Seattle' },
+      { id: 53, name: 'The Crocodile', category: 'Club', description: 'Live music venue and nightclub', address: '2200 2nd Ave, Seattle, WA', lat: 47.6109, lon: -122.3428, city: 'Seattle' },
+      { id: 54, name: 'Monkey Loft', category: 'Bar', description: 'Upscale cocktail lounge', address: '1110 Post Ave, Seattle, WA', lat: 47.6089, lon: -122.3389, city: 'Seattle' },
+      { id: 55, name: 'Kremwerk Downstairs', category: 'Club', description: 'Underground dance club', address: '1912 E Olive Way, Seattle, WA', lat: 47.6189, lon: -122.3130, city: 'Seattle' },
+      // Portland (5)
+      { id: 56, name: 'Holocene', category: 'Club', description: 'Industrial warehouse nightclub', address: '618 E Burnside St, Portland, OR', lat: 45.5203, lon: -122.6550, city: 'Portland' },
+      { id: 57, name: 'The Breakglass', category: 'Bar', description: 'Craft cocktail bar in Old Town', address: '122 NW 10th Ave, Portland, OR', lat: 45.5243, lon: -122.6808, city: 'Portland' },
+      { id: 58, name: 'Q Center', category: 'Club', description: 'Multi-venue nightclub complex', address: '309 SE Madison St, Portland, OR', lat: 45.5100, lon: -122.6612, city: 'Portland' },
+      { id: 59, name: 'Sapphire Room', category: 'Bar', description: 'Upscale lounge with craft cocktails', address: '540 SW Alder St, Portland, OR', lat: 45.5148, lon: -122.6749, city: 'Portland' },
+      { id: 60, name: 'Embers Avenue', category: 'Club', description: 'Dance club in downtown Portland', address: '110 NW 14th Ave, Portland, OR', lat: 45.5258, lon: -122.6879, city: 'Portland' },
+      // Boston (6)
+      { id: 60, name: 'Royale', category: 'Club', description: 'European-style nightclub in Back Bay', address: '279 Tremont St, Boston, MA', lat: 42.3482, lon: -71.0704, city: 'Boston' },
+      { id: 61, name: 'Foundation', category: 'Club', description: 'Industrial nightclub in downtown', address: '2 Lansdowne St, Boston, MA', lat: 42.3403, lon: -71.0689, city: 'Boston' },
+      { id: 62, name: 'The Tavern at the End of the World', category: 'Bar', description: 'Historic bar with craft beers', address: '70 Charles St, Boston, MA', lat: 42.3599, lon: -71.0779, city: 'Boston' },
+      { id: 63, name: 'Drink', category: 'Bar', description: 'Award-winning cocktail bar', address: '348 Congress St, Boston, MA', lat: 42.3593, lon: -71.0553, city: 'Boston' },
+      { id: 64, name: 'Carrie Nation', category: 'Bar', description: 'Craft cocktail lounge in Beacon Hill', address: '50 Charles St, Boston, MA', lat: 42.3598, lon: -71.0793, city: 'Boston' },
+      { id: 65, name: 'Oberon', category: 'Club', description: 'Live music and nightclub venue', address: '2 Arrow St, Cambridge, MA', lat: 42.3735, lon: -71.1120, city: 'Boston' },
+      // Philadelphia (6)
+      { id: 66, name: 'Voyeur', category: 'Club', description: 'Multi-level nightclub in Old City', address: '1221 St James St, Philadelphia, PA', lat: 39.9489, lon: -75.1433, city: 'Philadelphia' },
+      { id: 67, name: 'The Rave', category: 'Club', description: 'Dance club with live performances', address: '1300 Arch St, Philadelphia, PA', lat: 39.9536, lon: -75.1564, city: 'Philadelphia' },
+      { id: 68, name: 'Modo Lounge', category: 'Bar', description: 'Italian cocktail bar in Center City', address: '17 E Passyunk Ave, Philadelphia, PA', lat: 39.9445, lon: -75.1568, city: 'Philadelphia' },
+      { id: 69, name: 'The Khyber', category: 'Club', description: 'Live music venue and nightclub', address: '56 S 2nd St, Philadelphia, PA', lat: 39.9493, lon: -75.1457, city: 'Philadelphia' },
+      { id: 70, name: 'Walnut Room', category: 'Bar', description: 'Craft cocktails in historic building', address: '811 Walnut St, Philadelphia, PA', lat: 39.9474, lon: -75.1532, city: 'Philadelphia' },
+      { id: 71, name: 'The Barbary', category: 'Club', description: 'Underground nightclub in Old City', address: '955 South St, Philadelphia, PA', lat: 39.9395, lon: -75.1585, city: 'Philadelphia' },
+      // Washington DC (6)
+      { id: 72, name: 'Flash', category: 'Club', description: 'Premier nightclub in Logan Circle', address: '645 Florida Ave NW, Washington, DC', lat: 38.9171, lon: -77.0320, city: 'Washington DC' },
+      { id: 73, name: 'The Mansion', category: 'Club', description: 'Multi-venue nightclub complex', address: '2001 11th St NW, Washington, DC', lat: 38.9115, lon: -77.0317, city: 'Washington DC' },
+      { id: 74, name: 'Passenger', category: 'Bar', description: 'Craft cocktail bar in U Street corridor', address: '1021 U St NW, Washington, DC', lat: 38.9054, lon: -77.0339, city: 'Washington DC' },
+      { id: 75, name: 'Bar Pilar', category: 'Bar', description: 'Neighborhood cocktail lounge', address: '14th St NW, Washington, DC', lat: 38.9068, lon: -77.0349, city: 'Washington DC' },
+      { id: 76, name: 'Gypsy Sally\'s', category: 'Club', description: 'Live music venue and dance club', address: '3400 Water St NW, Washington, DC', lat: 38.9056, lon: -77.0614, city: 'Washington DC' },
+      { id: 77, name: 'Wonderland Ballroom', category: 'Club', description: 'Rooftop venue with nightclub', address: '1101 U St NW, Washington, DC', lat: 38.9061, lon: -77.0300, city: 'Washington DC' },
+      // Atlanta (6)
+      { id: 78, name: 'Compound', category: 'Club', description: 'Upscale nightclub in Midtown', address: '857 Spring St NW, Atlanta, GA', lat: 33.7734, lon: -84.3871, city: 'Atlanta' },
+      { id: 79, name: 'Center Club', category: 'Club', description: 'Premier nightclub in downtown', address: '220 Peachtree St NW, Atlanta, GA', lat: 33.7683, lon: -84.3877, city: 'Atlanta' },
+      { id: 80, name: 'Gravity', category: 'Club', description: 'Multi-level nightclub with rooftop', address: '657 Spring St NW, Atlanta, GA', lat: 33.7707, lon: -84.3880, city: 'Atlanta' },
+      { id: 81, name: 'The Rec Room', category: 'Bar', description: 'Games and drinks bar in Old Fourth Ward', address: '485 Pryor St SW, Atlanta, GA', lat: 33.7465, lon: -84.3937, city: 'Atlanta' },
+      { id: 82, name: 'Flux', category: 'Club', description: 'Industrial-style nightclub', address: '1575 Ellsworth Industrial Blvd NW, Atlanta, GA', lat: 33.7540, lon: -84.4211, city: 'Atlanta' },
+      { id: 83, name: 'Mary\'s', category: 'Bar', description: 'Craft cocktails and wine bar', address: '359 Franklin St SE, Atlanta, GA', lat: 33.7484, lon: -84.3799, city: 'Atlanta' },
+      // Dallas (6)
+      { id: 84, name: 'Foundation', category: 'Club', description: 'Industrial nightclub in Deep Ellum', address: '2910 Main St, Dallas, TX', lat: 32.7797, lon: -96.7979, city: 'Dallas' },
+      { id: 85, name: 'Lizard Lounge', category: 'Club', description: 'Live music venue and dance club', address: '2424 Swiss Ave, Dallas, TX', lat: 32.7883, lon: -96.7723, city: 'Dallas' },
+      { id: 86, name: 'Bowood Barbershop & Bar', category: 'Bar', description: 'Craft cocktail bar with barber shop', address: '2628 Main St, Dallas, TX', lat: 32.7748, lon: -96.8022, city: 'Dallas' },
+      { id: 87, name: 'The Rustic', category: 'Club', description: 'Live music venue in Uptown', address: '3656 Howell St, Dallas, TX', lat: 32.8009, lon: -96.8063, city: 'Dallas' },
+      { id: 88, name: 'Club Wynnstay', category: 'Club', description: 'Multi-venue nightclub in Oak Lawn', address: '2915 Worthington St, Dallas, TX', lat: 32.7871, lon: -96.8139, city: 'Dallas' },
+      { id: 89, name: 'The Joule', category: 'Bar', description: 'Luxury rooftop bar in downtown', address: '1530 Main St, Dallas, TX', lat: 32.7787, lon: -96.7977, city: 'Dallas' },
+      // Houston (6)
+      { id: 90, name: 'XJ Club', category: 'Club', description: 'Premier nightclub in Midtown', address: '2417 Portsmouth St, Houston, TX', lat: 29.7411, lon: -95.4050, city: 'Houston' },
+      { id: 91, name: 'Concrete Cowboy', category: 'Club', description: 'Country club and nightlife venue', address: '6010-A Richmond Ave, Houston, TX', lat: 29.7413, lon: -95.4689, city: 'Houston' },
+      { id: 92, name: 'Bar Bar', category: 'Bar', description: 'Craft cocktails and wine bar', address: '407 Main St, Houston, TX', lat: 29.7604, lon: -95.3696, city: 'Houston' },
+      { id: 93, name: 'The Rustic', category: 'Club', description: 'Live music venue', address: '1111 Uptown Park Blvd, Houston, TX', lat: 29.7343, lon: -95.4452, city: 'Houston' },
+      { id: 94, name: 'South Beach', category: 'Club', description: 'High-energy dance club', address: '1209 Main St, Houston, TX', lat: 29.7608, lon: -95.3698, city: 'Houston' },
+      { id: 95, name: 'Julep', category: 'Bar', description: 'Upscale cocktail bar in Heights', address: '1919 Westheimer Rd, Houston, TX', lat: 29.7562, lon: -95.3963, city: 'Houston' },
+      // New Orleans (6)
+      { id: 96, name: 'Howl at the Moon', category: 'Club', description: 'High-energy dueling piano bar', address: '625 Bourbon St, New Orleans, LA', lat: 29.9573, lon: -90.0646, city: 'New Orleans' },
+      { id: 97, name: 'Bourbon Pub', category: 'Club', description: 'Video bar and nightclub', address: '144 Bourbon St, New Orleans, LA', lat: 29.9544, lon: -90.0674, city: 'New Orleans' },
+      { id: 98, name: 'Frenchmen Street', category: 'Bar', description: 'Live music and bar district', address: 'Frenchmen St, New Orleans, LA', lat: 29.9602, lon: -90.0577, city: 'New Orleans' },
+      { id: 99, name: 'The Spotted Cat', category: 'Bar', description: 'Live music venue on Frenchmen', address: '623 Frenchmen St, New Orleans, LA', lat: 29.9599, lon: -90.0585, city: 'New Orleans' },
+      { id: 100, name: 'Preservation Hall', category: 'Bar', description: 'Historic jazz venue', address: '726 St Peters St, New Orleans, LA', lat: 29.9573, lon: -90.0656, city: 'New Orleans' },
+      { id: 101, name: 'The Dungeon', category: 'Club', description: 'Underground dance club', address: '738 Toulouse St, New Orleans, LA', lat: 29.9568, lon: -90.0649, city: 'New Orleans' },
+      // Phoenix (5)
+      { id: 102, name: 'Foundation', category: 'Club', description: 'Premier nightclub in downtown', address: '101 W Jefferson St, Phoenix, AZ', lat: 33.4485, lon: -112.0721, city: 'Phoenix' },
+      { id: 103, name: 'Club Red', category: 'Club', description: 'Live music and dance venue', address: '1520 S Mill Ave, Tempe, AZ', lat: 33.4263, lon: -111.9345, city: 'Phoenix' },
+      { id: 104, name: 'Crescent Ballroom', category: 'Club', description: 'Live music venue in downtown', address: '308 N 3rd Ave, Phoenix, AZ', lat: 33.4485, lon: -112.0746, city: 'Phoenix' },
+      { id: 105, name: 'The Rebel Lounge', category: 'Bar', description: 'Cocktail bar and music venue', address: '301 W Camelback Rd, Phoenix, AZ', lat: 33.5057, lon: -112.0764, city: 'Phoenix' },
+      { id: 106, name: 'Cabin Bar', category: 'Bar', description: 'Neighborhood bar with craft cocktails', address: '5001 East Washington Street, Phoenix, AZ', lat: 33.4299, lon: -111.9851, city: 'Phoenix' },
+      // Columbia SC (16)
+      { id: 107, name: 'Rumours Nightclub', category: 'Club', description: 'High-energy dance club in downtown', address: '1320 Main St, Columbia, SC', lat: 34.0007, lon: -81.0348, city: 'Columbia' },
+      { id: 108, name: 'Assembly Bar', category: 'Club', description: 'Live music venue and EDM club', address: '1305 Main St, Columbia, SC', lat: 34.0010, lon: -81.0353, city: 'Columbia' },
+      { id: 109, name: 'Gervais Grille & Bar', category: 'Bar', description: 'Upscale rooftop bar downtown', address: '1314 Main St, Columbia, SC', lat: 34.0015, lon: -81.0335, city: 'Columbia' },
+      { id: 110, name: 'Art Bar', category: 'Bar', description: 'Craft cocktails in a trendy setting', address: '315 Meeting St, Columbia, SC', lat: 34.0025, lon: -81.0380, city: 'Columbia' },
+      { id: 111, name: 'Quinn\'s Irish Pub', category: 'Bar', description: 'Lively Irish pub with great crowd', address: '1313 Main St, Columbia, SC', lat: 34.0020, lon: -81.0360, city: 'Columbia' },
+      { id: 112, name: 'The Whig', category: 'Bar', description: 'Historic tavern with craft beers', address: '2016 Greene St, Columbia, SC', lat: 34.0087, lon: -81.0470, city: 'Columbia' },
+      { id: 113, name: 'Pawmetto Brewing', category: 'Bar', description: 'Dog-friendly brewery', address: '2106 Taylor St, Columbia, SC', lat: 34.0095, lon: -81.0478, city: 'Columbia' },
+      { id: 114, name: 'Taco Craft', category: 'Bar', description: 'Craft beer bar with taco food truck', address: '2009 Greene St, Columbia, SC', lat: 34.0080, lon: -81.0465, city: 'Columbia' },
+      { id: 115, name: 'Hunter Tavern', category: 'Bar', description: 'Casual bar with killer cocktails', address: '2014 Greene St, Columbia, SC', lat: 34.0092, lon: -81.0488, city: 'Columbia' },
+      { id: 116, name: 'Cosmic Cantina', category: 'Bar', description: 'Party spot with margaritas', address: '2016 Devine St, Columbia, SC', lat: 34.0075, lon: -81.0455, city: 'Columbia' },
+      { id: 117, name: 'Harlan\'s on Main', category: 'Bar', description: 'Upscale bar with craft cocktails', address: '2010 Main St, Columbia, SC', lat: 34.0098, lon: -81.0475, city: 'Columbia' },
+      { id: 118, name: 'Group Therapy', category: 'Bar', description: 'Popular bar in Five Points', address: '1217 Main St, Columbia, SC', lat: 34.0007, lon: -81.0348, city: 'Columbia' },
+      { id: 119, name: 'CB18', category: 'Bar', description: 'Nightlife spot in Five Points', address: '1215 Main St, Columbia, SC', lat: 34.0007, lon: -81.0348, city: 'Columbia' },
+      { id: 120, name: 'The Saloon', category: 'Bar', description: 'Historic bar in Five Points', address: '1217 Main St, Columbia, SC', lat: 34.0007, lon: -81.0348, city: 'Columbia' },
+      { id: 121, name: 'Moosehead', category: 'Bar', description: 'Bar in Five Points area', address: '1213 Main St, Columbia, SC', lat: 34.0007, lon: -81.0348, city: 'Columbia' },
+      { id: 122, name: 'Breakers', category: 'Bar', description: 'Nightlife venue in Five Points', address: '1211 Main St, Columbia, SC', lat: 34.0007, lon: -81.0348, city: 'Columbia' },
+      // Nashville (5)
+      { id: 123, name: 'Tootsie\'s Orchid Lounge', category: 'Bar', description: 'Iconic honky tonk bar on Broadway', address: '422 Broadway, Nashville, TN', lat: 36.1603, lon: -86.7767, city: 'Nashville' },
+      { id: 124, name: 'The Stage on Broadway', category: 'Club', description: 'Live music venue with multiple stages', address: '412 Broadway, Nashville, TN', lat: 36.1605, lon: -86.7765, city: 'Nashville' },
+      { id: 125, name: 'Honky Tonk Central', category: 'Bar', description: 'Rowdy honky tonk with live bands', address: '329 Broadway, Nashville, TN', lat: 36.1610, lon: -86.7760, city: 'Nashville' },
+      { id: 126, name: 'Layla\'s Honky Tonk', category: 'Bar', description: 'Bluegrass and country music venue', address: '418 Broadway, Nashville, TN', lat: 36.1604, lon: -86.7766, city: 'Nashville' },
+      { id: 127, name: 'Robert\'s Western World', category: 'Bar', description: 'Historic honky tonk with pedal steel', address: '416 Broadway, Nashville, TN', lat: 36.1604, lon: -86.7766, city: 'Nashville' },
+      // San Diego (5)
+      { id: 128, name: 'The Tipsy Crow', category: 'Bar', description: 'Craft beer bar in downtown', address: '770 5th Ave, San Diego, CA', lat: 32.7130, lon: -117.1590, city: 'San Diego' },
+      { id: 129, name: 'Stone Brewing World Bistro', category: 'Bar', description: 'Brewery with craft beers', address: '1999 Citracado Pkwy, Escondido, CA', lat: 33.1240, lon: -117.0860, city: 'San Diego' },
+      { id: 130, name: 'Ballast Point Brewing', category: 'Bar', description: 'Craft brewery in Little Italy', address: '2215 India St, San Diego, CA', lat: 32.7260, lon: -117.1710, city: 'San Diego' },
+      { id: 131, name: 'The Local Eatery & Drinking Hole', category: 'Bar', description: 'Neighborhood bar with craft cocktails', address: '1065 4th Ave, San Diego, CA', lat: 32.7150, lon: -117.1610, city: 'San Diego' },
+      { id: 132, name: 'The Blind Burro', category: 'Bar', description: 'Latin fusion bar and restaurant', address: '3450 3rd Ave, San Diego, CA', lat: 32.7410, lon: -117.1610, city: 'San Diego' },
+      // Minneapolis (5)
+      { id: 133, name: 'Triple Rock Social Club', category: 'Club', description: 'Iconic live music venue', address: '629 Cedar Ave S, Minneapolis, MN', lat: 44.9730, lon: -93.2470, city: 'Minneapolis' },
+      { id: 134, name: 'First Avenue', category: 'Club', description: 'Historic music venue', address: '701 1st Ave N, Minneapolis, MN', lat: 44.9790, lon: -93.2730, city: 'Minneapolis' },
+      { id: 135, name: 'Babe\'s', category: 'Bar', description: 'Cocktail bar in downtown', address: '800 W Broadway, Minneapolis, MN', lat: 44.9880, lon: -93.2780, city: 'Minneapolis' },
+      { id: 136, name: 'The Local', category: 'Bar', description: 'Craft beer bar', address: '931 Nicollet Mall, Minneapolis, MN', lat: 44.9750, lon: -93.2720, city: 'Minneapolis' },
+      { id: 137, name: 'Brit\'s Pub', category: 'Bar', description: 'English pub with live music', address: '1110 Nicollet Mall, Minneapolis, MN', lat: 44.9750, lon: -93.2720, city: 'Minneapolis' },
+      // Tampa (5)
+      { id: 138, name: 'The Ritz Ybor', category: 'Club', description: 'Nightclub in Ybor City', address: '1503 E 7th Ave, Tampa, FL', lat: 27.9590, lon: -82.4460, city: 'Tampa' },
+      { id: 139, name: 'Club Prana', category: 'Club', description: 'Dance club', address: '1503 E 7th Ave, Tampa, FL', lat: 27.9590, lon: -82.4460, city: 'Tampa' },
+      { id: 140, name: 'The Side Bar', category: 'Bar', description: 'Cocktail bar in Ybor', address: '1500 E 7th Ave, Tampa, FL', lat: 27.9590, lon: -82.4460, city: 'Tampa' },
+      { id: 141, name: 'The Garage Arcade Bar', category: 'Bar', description: 'Arcade and bar', address: '907 N Franklin St, Tampa, FL', lat: 27.9500, lon: -82.4580, city: 'Tampa' },
+      { id: 142, name: 'Cigar City Brewing', category: 'Bar', description: 'Craft brewery', address: '3924 W Spruce St, Tampa, FL', lat: 27.9680, lon: -82.4990, city: 'Tampa' },
+      // Pittsburgh (5)
+      { id: 143, name: 'The Smiling Moose', category: 'Bar', description: 'Downtown bar', address: '1306 E Carson St, Pittsburgh, PA', lat: 40.4280, lon: -79.9840, city: 'Pittsburgh' },
+      { id: 144, name: 'Fat Head\'s Saloon', category: 'Bar', description: 'Craft beer bar', address: '1805 E Carson St, Pittsburgh, PA', lat: 40.4280, lon: -79.9820, city: 'Pittsburgh' },
+      { id: 145, name: 'Church Brew Works', category: 'Bar', description: 'Brewery in historic church', address: '3525 Liberty Ave, Pittsburgh, PA', lat: 40.4610, lon: -79.9620, city: 'Pittsburgh' },
+      { id: 146, name: 'The Porch at Schenley', category: 'Bar', description: 'Outdoor bar', address: '221 Schenley Dr, Pittsburgh, PA', lat: 40.4410, lon: -79.9480, city: 'Pittsburgh' },
+      { id: 147, name: 'Piper\'s Pub', category: 'Bar', description: 'Irish pub', address: '1828 E Carson St, Pittsburgh, PA', lat: 40.4280, lon: -79.9820, city: 'Pittsburgh' },
+      // San Antonio (5)
+      { id: 148, name: 'The Root Cellar Cafe', category: 'Bar', description: 'Craft beer bar', address: '2615 McCullough Ave, San Antonio, TX', lat: 29.4560, lon: -98.4770, city: 'San Antonio' },
+      { id: 149, name: 'The Taproom', category: 'Bar', description: 'Beer bar', address: '1709 N Loop 1604 W, San Antonio, TX', lat: 29.5890, lon: -98.6180, city: 'San Antonio' },
+      { id: 150, name: 'Freetail Brewing', category: 'Bar', description: 'Brewery', address: '4035 N Loop 1604 W, San Antonio, TX', lat: 29.5890, lon: -98.6180, city: 'San Antonio' },
+      { id: 151, name: 'Blue Dahlia Bistro', category: 'Bar', description: 'Bistro bar', address: '4090 McCullough Ave, San Antonio, TX', lat: 29.4560, lon: -98.4770, city: 'San Antonio' },
+      { id: 152, name: 'The Root Cellar', category: 'Bar', description: 'Craft beer', address: '2615 McCullough Ave, San Antonio, TX', lat: 29.4560, lon: -98.4770, city: 'San Antonio' },
+      // Long Island (13)
+      { id: 148, name: 'The Paramount', category: 'Club', description: 'Premier nightclub and concert venue', address: '370 New York Ave, Huntington, NY', lat: 40.8705, lon: -73.4159, city: 'Long Island', website: 'https://www.theparamountli.com' },
+      { id: 149, name: 'Mulcahy\'s Pub & Concert Hall', category: 'Bar', description: 'Live music venue and Irish pub', address: '3925 Nesconset Hwy, Port Jefferson Station, NY', lat: 40.8940, lon: -73.0674, city: 'Long Island', website: 'https://www.mulcahys.com' },
+      { id: 150, name: 'Crazy Legs', category: 'Club', description: 'Dance club with Latin music', address: '1 Sunrise Mall, Massapequa, NY', lat: 40.6800, lon: -73.4469, city: 'Long Island', website: 'https://www.crazylegsli.com' },
+      { id: 151, name: 'Eastside Bar & Grill', category: 'Bar', description: 'Sports bar and lounge', address: '315 Robbins Lane, Syosset, NY', lat: 40.8320, lon: -73.4949, city: 'Long Island', website: 'https://www.eastsideli.com' },
+      { id: 152, name: 'Lotus Nightclub', category: 'Club', description: 'Premium nightclub with VIP lounge', address: '2625 Merrick Rd, Bellmore, NY', lat: 40.6580, lon: -73.5352, city: 'Long Island', website: 'https://www.lotusnightclubli.com' },
+      // Rockville Center bars
+      { id: 153, name: 'The Ballroom', category: 'Bar', description: 'Upscale bar with craft cocktails', address: '196 Long Beach Rd, Rockville Centre, NY', lat: 40.6633, lon: -73.6419, city: 'Long Island', website: 'https://www.theballroomrc.com' },
+      { id: 154, name: 'Gatsby United Social Club', category: 'Bar', description: 'Speakeasy-style lounge', address: '235 Maple Ave, Rockville Centre, NY', lat: 40.6628, lon: -73.6401, city: 'Long Island', website: 'https://www.gatsbyunited.com' },
+      { id: 155, name: 'The Rigs Bar & Grill', category: 'Bar', description: 'Sports bar with craft beers', address: '198 Long Beach Rd, Rockville Centre, NY', lat: 40.6635, lon: -73.6420, city: 'Long Island', website: 'https://www.therigsli.com' },
+      { id: 156, name: 'Taco Dive', category: 'Bar', description: 'Casual bar with tacos and drinks', address: '218 Maple Ave, Rockville Centre, NY', lat: 40.6630, lon: -73.6405, city: 'Long Island', website: 'https://www.tacodiverc.com' },
+      { id: 157, name: 'The Cider House', category: 'Bar', description: 'Craft cider and beer bar', address: '250 Long Beach Rd, Rockville Centre, NY', lat: 40.6640, lon: -73.6425, city: 'Long Island', website: 'https://www.theciderhouserc.com' },
+      { id: 158, name: 'Tap Room', category: 'Bar', description: 'Craft beer tap room with local brews', address: '220 North Village Ave, Rockville Centre, NY', lat: 40.6645, lon: -73.6410, city: 'Long Island', website: 'https://www.taproomrc.com' },
+      { id: 159, name: 'Center Station', category: 'Bar', description: 'Upscale cocktail lounge', address: '265 Long Beach Rd, Rockville Centre, NY', lat: 40.6638, lon: -73.6428, city: 'Long Island', website: 'https://www.centerstationrc.com' },
+      { id: 160, name: 'Dark Horse', category: 'Bar', description: 'Intimate bar with craft cocktails', address: '240 Maple Ave, Rockville Centre, NY', lat: 40.6632, lon: -73.6408, city: 'Long Island', website: 'https://www.darkhorserc.com' }
+    ];
+    db.reviews = [
+      { id: 1, place_id: 1, author: 'Jess', rating: 5, text: 'Amazing atmosphere and great music!', created_at: new Date().toISOString() },
+      { id: 2, place_id: 1, author: 'Alex', rating: 4, text: 'Crowded but fun.', created_at: new Date().toISOString() },
+      { id: 3, place_id: 3, author: 'Sam', rating: 5, text: 'Best views in NYC!', created_at: new Date().toISOString() },
+      { id: 4, place_id: 6, author: 'Lee', rating: 5, text: 'Epic night with friends!', created_at: new Date().toISOString() },
+      { id: 5, place_id: 12, author: 'Jordan', rating: 4, text: 'Great DJs and cold drinks.', created_at: new Date().toISOString() },
+      { id: 6, place_id: 18, author: 'Taylor', rating: 5, text: 'South Beach vibes are unreal.', created_at: new Date().toISOString() },
+      { id: 7, place_id: 24, author: 'Morgan', rating: 4, text: 'Live music was incredible!', created_at: new Date().toISOString() }
+    ];
+    db.users = [];
+    db.media = [];
+    normalizePlacesMetadata();
+    saveDb();
+  }
+}
+
+loadDb();
+seedDb();
+
+const JWT_SECRET = process.env.JWT_SECRET || 'change-this-secret';
+
+function generateToken(user){
+  return jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, { expiresIn: '7d' });
+}
+
+function authenticateToken(req, res, next){
+  const auth = req.headers.authorization;
+  if (!auth) return res.status(401).json({ error: 'Missing Authorization' });
+  const parts = auth.split(' ');
+  if (parts.length !== 2 || parts[0] !== 'Bearer') return res.status(401).json({ error: 'Invalid Authorization' });
+  const token = parts[1];
+  try{
+    const payload = jwt.verify(token, JWT_SECRET);
+    req.user = payload;
+    next();
+  }catch(e){
+    return res.status(401).json({ error: 'Invalid token' });
+  }
+}
+
+app.post('/api/register', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) return res.status(400).json({ error: 'username and password required' });
+  if (db.users.find(u => u.username === username)) return res.status(409).json({ error: 'Username already exists' });
+
+  const hash = await bcrypt.hash(password, 10);
+  const userId = db.users.length > 0 ? Math.max(...db.users.map(u => u.id)) + 1 : 1;
+
+  // Auto-verify account so users can immediately log in
+  db.users.push({ id: userId, username, password_hash: hash, verified: 1, verification_token: null, reset_token: null, reset_expires: null, favorites: [], created_at: new Date().toISOString() });
+  saveDb();
+
+  res.status(201).json({ message: 'Account created successfully! You can now log in.' });
+});
+
+app.post('/api/login', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) return res.status(400).json({ error: 'username and password required' });
+
+  const user = db.users.find(u => u.username === username);
+  if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+  if (!user.verified) return res.status(403).json({ error: 'Email not verified' });
+
+  const ok = await bcrypt.compare(password, user.password_hash);
+  if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
+
+  const token = generateToken({ id: user.id, username: user.username });
+  res.json({ token, user: { id: user.id, username: user.username } });
+});
+
+app.get('/api/verify-email', (req, res) => {
+  const token = req.query.token;
+  if (!token) return res.status(400).json({ error: 'Missing token' });
+
+  const user = db.users.find(u => u.verification_token === token);
+  if (!user) return res.status(400).json({ error: 'Invalid token' });
+
+  user.verified = 1;
+  user.verification_token = null;
+  saveDb();
+
+  res.json({ message: 'Email verified. You can now log in.' });
+});
+
+app.post('/api/request-password-reset', (req, res) => {
+  const { username } = req.body;
+  if (!username) return res.status(400).json({ error: 'username required' });
+
+  const user = db.users.find(u => u.username === username);
+  if (user) {
+    const token = crypto.randomBytes(24).toString('hex');
+    const expires = new Date(Date.now() + 3600 * 1000).toISOString();
+    user.reset_token = token;
+    user.reset_expires = expires;
+    saveDb();
+
+    const resetUrl = `${process.env.BASE_URL || 'http://localhost:3000'}/reset-password?token=${token}`;
+    sendEmail(username, 'VYBE password reset', `Reset link: ${resetUrl}`, `<p>Reset link: <a href="${resetUrl}">${resetUrl}</a></p>`).catch(console.error);
+  }
+
+  res.json({ message: 'If the user exists, a password reset email has been sent.' });
+});
+
+app.post('/api/reset-password', async (req, res) => {
+  const { token, newPassword } = req.body;
+  if (!token || !newPassword) return res.status(400).json({ error: 'token and newPassword required' });
+
+  const user = db.users.find(u => u.reset_token === token);
+  if (!user) return res.status(400).json({ error: 'Invalid token' });
+  if (!user.reset_expires || new Date(user.reset_expires) < new Date()) return res.status(400).json({ error: 'Token expired' });
+
+  const hash = await bcrypt.hash(newPassword, 10);
+  user.password_hash = hash;
+  user.reset_token = null;
+  user.reset_expires = null;
+  saveDb();
+
+  res.json({ message: 'Password updated. You can now log in.' });
+});
+
+app.get('/api/settings', authenticateToken, (req, res) => {
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  res.json({ username: user.username, created_at: user.created_at });
+});
+
+app.post('/api/settings/change-username', authenticateToken, async (req, res) => {
+  const { newUsername } = req.body;
+  if (!newUsername) return res.status(400).json({ error: 'newUsername required' });
+  if (db.users.find(u => u.username === newUsername && u.id !== req.user.id)) return res.status(409).json({ error: 'Username already exists' });
+
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  user.username = newUsername;
+  saveDb();
+
+  // Generate new token with updated username
+  const token = generateToken({ id: user.id, username: user.username });
+  res.json({ message: 'Username updated', token });
+});
+
+app.post('/api/settings/change-password', authenticateToken, async (req, res) => {
+  const { currentPassword, newPassword, confirmPassword } = req.body;
+  if (!currentPassword || !newPassword || !confirmPassword) return res.status(400).json({ error: 'All password fields required' });
+  if (newPassword !== confirmPassword) return res.status(400).json({ error: 'Passwords do not match' });
+
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const ok = await bcrypt.compare(currentPassword, user.password_hash);
+  if (!ok) return res.status(401).json({ error: 'Current password is incorrect' });
+
+  const hash = await bcrypt.hash(newPassword, 10);
+  user.password_hash = hash;
+  saveDb();
+
+  res.json({ message: 'Password updated successfully' });
+});
+
+// Favorites endpoints
+app.post('/api/favorites/:placeId', authenticateToken, (req, res) => {
+  const placeId = Number(req.params.placeId);
+  const { rank } = req.body;
+
+  if (!db.places.find(p => p.id === placeId)) return res.status(404).json({ error: 'Place not found' });
+
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  
+  // Initialize favorites array if it doesn't exist
+  if (!user.favorites) user.favorites = [];
+
+  // Check if already favorited
+  if (user.favorites.find(f => f.placeId === placeId)) return res.status(409).json({ error: 'Already favorited' });
+
+  user.favorites.push({ placeId, rank: rank || user.favorites.length + 1 });
+  saveDb();
+
+  res.status(201).json({ message: 'Added to favorites', favorite: { placeId, rank: rank || user.favorites.length } });
+});
+
+app.delete('/api/favorites/:placeId', authenticateToken, (req, res) => {
+  const placeId = Number(req.params.placeId);
+
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  
+  // Initialize favorites array if it doesn't exist
+  if (!user.favorites) user.favorites = [];
+
+  const idx = user.favorites.findIndex(f => f.placeId === placeId);
+  if (idx === -1) return res.status(404).json({ error: 'Not in favorites' });
+
+  user.favorites.splice(idx, 1);
+  saveDb();
+
+  res.json({ message: 'Removed from favorites' });
+});
+
+app.get('/api/favorites', authenticateToken, (req, res) => {
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  
+  // Initialize favorites array if it doesn't exist
+  if (!user.favorites) user.favorites = [];
+
+  // Get full place details with ratings and reviews for each favorite
+  const favorites = user.favorites.map(fav => {
+    const place = db.places.find(p => p.id === fav.placeId);
+    if (!place) return null;
+
+    const placeReviews = db.reviews.filter(r => r.place_id === fav.placeId);
+    const avg = placeReviews.length > 0 ? (placeReviews.reduce((sum, r) => sum + r.rating, 0) / placeReviews.length).toFixed(2) : null;
+
+    return {
+      ...place,
+      rank: fav.rank,
+      avgRating: avg ? Number(avg) : null,
+      reviews: placeReviews.slice(0, 3),
+      reviewCount: placeReviews.length
+    };
+  }).filter(f => f !== null).sort((a, b) => a.rank - b.rank);
+
+  res.json(favorites);
+});
+
+app.put('/api/favorites/:placeId/rank', authenticateToken, (req, res) => {
+  const placeId = Number(req.params.placeId);
+  const { rank } = req.body;
+
+  if (rank === undefined || rank === null) return res.status(400).json({ error: 'rank required' });
+
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  
+  // Initialize favorites array if it doesn't exist
+  if (!user.favorites) user.favorites = [];
+
+  const fav = user.favorites.find(f => f.placeId === placeId);
+  if (!fav) return res.status(404).json({ error: 'Not in favorites' });
+
+  fav.rank = Number(rank);
+  saveDb();
+
+  res.json({ message: 'Rank updated', favorite: fav });
+});
+
+async function sendEmail(to, subject, text, html){
+  // Prefer SendGrid if configured
+  if (process.env.SENDGRID_API_KEY && sendgrid){
+    await sendgrid.send({ to, from: process.env.SMTP_FROM || 'no-reply@vybe.local', subject, text, html });
+    return;
+  }
+
+  // Next prefer Mailgun
+  if (process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN && mailgunClient){
+    await mailgunClient.messages().send({ from: process.env.SMTP_FROM || `no-reply@${process.env.MAILGUN_DOMAIN}`, to, subject, text, html });
+    return;
+  }
+
+  // Fallback to SMTP if configured
+  const host = process.env.SMTP_HOST;
+  if (host){
+    const transport = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port: Number(process.env.SMTP_PORT || 587),
+      secure: process.env.SMTP_SECURE === 'true',
+      auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
+    });
+    await transport.sendMail({ from: process.env.SMTP_FROM || 'no-reply@vybe.local', to, subject, text, html });
+    return;
+  }
+
+  // Last resort: log to console (dev)
+  console.log('Email fallback — to:', to, 'subject:', subject, 'text:', text);
+}
+
+app.get('/api/places', (req, res) => {
+  const q = req.query.q ? req.query.q.toLowerCase() : '';
+  const category = req.query.category;
+
+  let results = db.places.map(p => {
+    const placeReviews = db.reviews.filter(r => r.place_id === p.id);
+    const avg = placeReviews.length > 0 ? (placeReviews.reduce((sum, r) => sum + r.rating, 0) / placeReviews.length).toFixed(2) : null;
+    return { ...p, avgRating: avg ? Number(avg) : null, reviews: placeReviews.slice(0, 3), reviewCount: placeReviews.length };
+  });
+
+  const allCities = [...new Set(db.places.map(p => p.city.toLowerCase()))];
+
+  if (q && allCities.includes(q)) {
+    results = results.filter(p => p.city.toLowerCase() === q);
+  } else if (q) {
+    results = results.filter(p => p.name.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q));
+  }
+  if (category) results = results.filter(p => p.category.toLowerCase() === category.toLowerCase());
+
+  res.json(results);
+});
+
+app.get('/api/places/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const place = db.places.find(p => p.id === id);
+  if (!place) return res.status(404).json({ error: 'Not found' });
+
+  const reviews = db.reviews.filter(r => r.place_id === id).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const avg = reviews.length > 0 ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(2) : null;
+
+  res.json({ ...place, reviews, avgRating: avg ? Number(avg) : null, reviewCount: reviews.length });
+});
+
+app.post('/api/places/:id/reviews', authenticateToken, (req, res) => {
+  const id = Number(req.params.id);
+  const { author, rating, text } = req.body;
+
+  if (!rating || rating < 1 || rating > 5) return res.status(400).json({ error: 'Rating must be 1-5' });
+  if (!db.places.find(p => p.id === id)) return res.status(404).json({ error: 'Place not found' });
+
+  const reviewId = db.reviews.length > 0 ? Math.max(...db.reviews.map(r => r.id)) + 1 : 1;
+  const review = { id: reviewId, place_id: id, author: author || req.user.username || 'Anonymous', rating, text: text || '', created_at: new Date().toISOString() };
+  db.reviews.push(review);
+  saveDb();
+
+  res.status(201).json(review);
+});
+
+// ── Media / Feed ──────────────────────────────────────────────────────────────
+
+// GET /api/media — list all posts, newest first (login required)
+app.get('/api/media', authenticateToken, (req, res) => {
+  if (!db.media) db.media = [];
+  const feed = db.media
+    .slice()
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    .map(post => ({
+      ...post,
+      likeCount: (post.likes || []).length,
+      commentCount: (post.comments || []).length
+    }));
+  res.json(feed);
+});
+
+// GET /api/media/user/:username — gallery for a specific user (login required)
+app.get('/api/media/user/:username', authenticateToken, (req, res) => {
+  if (!db.media) db.media = [];
+  const posts = db.media
+    .filter(m => m.author === req.params.username)
+    .slice()
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    .map(post => ({
+      ...post,
+      likeCount: (post.likes || []).length,
+      commentCount: (post.comments || []).length
+    }));
+  res.json(posts);
+});
+
+// POST /api/media — create a post with an image
+app.post('/api/media', authenticateToken, upload.single('image'), (req, res) => {
+  if (!db.media) db.media = [];
+  if (!req.file) return res.status(400).json({ error: 'Image required' });
+
+  const { caption, place_id, tagged_users } = req.body;
+
+  // Validate place exists when provided
+  const placeId = place_id ? Number(place_id) : null;
+  if (placeId && !db.places.find(p => p.id === placeId)) {
+    return res.status(400).json({ error: 'Invalid place' });
+  }
+
+  // Validate tagged users exist
+  let tags = [];
+  if (tagged_users) {
+    try {
+      const raw = JSON.parse(tagged_users);
+      tags = raw.filter(u => db.users.find(dbU => dbU.username === u));
+    } catch (_) {}
+  }
+
+  const place = placeId ? db.places.find(p => p.id === placeId) : null;
+  const id = db.media.length > 0 ? Math.max(...db.media.map(m => m.id)) + 1 : 1;
+  const post = {
+    id,
+    author: req.user.username,
+    image_url: `/uploads/${req.file.filename}`,
+    caption: (caption || '').slice(0, 300),
+    place_id: placeId,
+    place_name: place ? place.name : null,
+    place_city: place ? place.city : null,
+    tagged_users: tags,
+    likes: [],
+    comments: [],
+    created_at: new Date().toISOString()
+  };
+  db.media.push(post);
+  saveDb();
+  res.status(201).json({ ...post, likeCount: 0, commentCount: 0 });
+});
+
+// POST /api/media/:id/like — toggle like
+app.post('/api/media/:id/like', authenticateToken, (req, res) => {
+  if (!db.media) db.media = [];
+  const post = db.media.find(m => m.id === Number(req.params.id));
+  if (!post) return res.status(404).json({ error: 'Not found' });
+  if (!post.likes) post.likes = [];
+  const idx = post.likes.indexOf(req.user.username);
+  if (idx === -1) post.likes.push(req.user.username);
+  else post.likes.splice(idx, 1);
+  saveDb();
+  res.json({ liked: idx === -1, likeCount: post.likes.length });
+});
+
+// POST /api/media/:id/comments — add a comment
+app.post('/api/media/:id/comments', authenticateToken, (req, res) => {
+  if (!db.media) db.media = [];
+  const post = db.media.find(m => m.id === Number(req.params.id));
+  if (!post) return res.status(404).json({ error: 'Not found' });
+  const { text } = req.body;
+  if (!text || !text.trim()) return res.status(400).json({ error: 'Comment text required' });
+  if (!post.comments) post.comments = [];
+  const comment = { id: Date.now(), author: req.user.username, text: text.trim().slice(0, 200), created_at: new Date().toISOString() };
+  post.comments.push(comment);
+  saveDb();
+  res.status(201).json(comment);
+});
+
+// DELETE /api/media/:id — delete own post
+app.delete('/api/media/:id', authenticateToken, (req, res) => {
+  if (!db.media) db.media = [];
+  const idx = db.media.findIndex(m => m.id === Number(req.params.id));
+  if (idx === -1) return res.status(404).json({ error: 'Not found' });
+  if (db.media[idx].author !== req.user.username) return res.status(403).json({ error: 'Forbidden' });
+  // Remove uploaded file
+  const filename = path.basename(db.media[idx].image_url);
+  const filePath = path.join(uploadsDir, filename);
+  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  db.media.splice(idx, 1);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// GET /api/users/search — search users for tag autocomplete
+app.get('/api/users/search', authenticateToken, (req, res) => {
+  const q = (req.query.q || '').toLowerCase().trim();
+  if (!q) return res.json([]);
+  const results = db.users
+    .filter(u => u.username.toLowerCase().includes(q) && u.username !== req.user.username)
+    .slice(0, 10)
+    .map(u => ({ username: u.username }));
+  res.json(results);
+});
+
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+app.listen(PORT, HOST, () => {
+  const displayHost = HOST === '127.0.0.1' ? 'localhost' : HOST;
+  console.log(`Server listening on http://${displayHost}:${PORT}`);
+});

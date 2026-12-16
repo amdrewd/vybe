@@ -26,18 +26,30 @@ The repo includes [`render.yaml`](render.yaml), so [Render](https://render.com) 
 2. Click **New > Blueprint**, pick the `vybe` repo and click **Apply**.
 3. After the first build (a few minutes) your link is shown at the top of the service page, e.g. `https://vybe.onrender.com`. Every push to `main` redeploys it.
 
-Render's free plan sleeps the app after 15 minutes without visitors, so the first visit after that takes about a minute to load. Its disk is also temporary: venues are re-seeded on each restart, but accounts, reviews and uploads made on the live site are lost when it restarts or redeploys. Add a Render disk (paid) or a hosted database before real users sign up.
+Render's free plan sleeps the app after 15 minutes without visitors, so the first visit after that takes about a minute to load.
+
+**Keep accounts after restarts (important).** Render's free disk is wiped every time the app sleeps, restarts or redeploys, which deletes every account and review. Give the app a free PostgreSQL database so they are kept:
+
+1. Create a free database at [neon.tech](https://neon.tech) and copy its connection string (`postgresql://...`).
+2. In Render, open the `vybe` service > **Environment**, set `DATABASE_URL` to that string, and save. Render redeploys.
+
+With `DATABASE_URL` set, the server stores its data in a table named `app_state` and loads it on start-up. Without it, data lives only in `data/db.json`. Uploaded photos are still stored on disk, so they are lost on restart either way.
 
 What it includes
 - Express server; data is stored in a local JSON file (`data/db.json`, created and seeded on first run, not committed)
 - Full-screen venue map (Map tab) — see [Map](#map) below
 - API: `GET /api/places`, `GET /api/places/:id`, `POST /api/places/:id/reviews`
-- Auth: `POST /api/register` (username, password) and `POST /api/login` (username, password). Posting reviews requires a Bearer token returned from login/register.
+- Accounts (sign-up is two steps):
+	1. `POST /api/register` — body `{ email, password, confirmPassword }`. The email must be a valid address on a domain that can receive mail (checked with a DNS MX/A lookup). The account is saved and logged in right away; the response has a `token` and `needsUsername: true`.
+	2. `POST /api/account/username` — body `{ username }` with that token. Picks the public name shown on reviews and posts (3-30 letters, numbers, `_`, `.`). The password stays the same. Until this is done, the token only works for this step and the settings endpoints.
+	- `POST /api/login` — body `{ email, password }`. The username also works in place of the email.
+	- `POST /api/settings/change-password` — body `{ currentPassword, newPassword, confirmPassword }` (logged in). Also in the app under Menu > Settings.
+	- Posting reviews requires the Bearer token returned from login.
 Auth notes:
 - Email verification is currently **turned off**: new accounts can log in immediately. The verify endpoint below stays in place for when an email provider is configured.
 - Endpoints:
 	- `GET /api/verify-email?token=...` — verify a newly registered account.
-	- `POST /api/request-password-reset` — body `{ username }`. Sends a reset token link.
+	- `POST /api/request-password-reset` — body `{ email }`. Sends a reset token link.
 	- `POST /api/reset-password` — body `{ token, newPassword }` to set a new password.
 
 Environment variables for email sending (optional):

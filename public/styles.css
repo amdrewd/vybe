@@ -1067,3 +1067,19 @@ textarea {
 .data-source a { color: #9ca3af; text-decoration: underline; }
 #detail-content a { color: var(--neon-cyan); }
 #detail-content .data-source a { color: #9ca3af; }
+
+/* ── Log in / sign up ── */
+#auth-content { position: relative; }
+.auth-step { display: flex; flex-direction: column; gap: 10px; }
+.auth-step.hidden { display: none; }
+.auth-step input { width: 100%; box-sizing: border-box; }
+.auth-submit { width: 100%; margin-top: 4px; }
+.auth-subtitle { margin: -4px 0 14px; font-size: 13px; color: #9ca3af; }
+.auth-subtitle:empty { display: none; }
+.auth-hint { margin: 0; font-size: 12px; color: #9ca3af; line-height: 1.4; }
+.auth-switch { margin: 2px 0 0; font-size: 13px; color: #9ca3af; text-align: center; }
+.auth-switch a { color: var(--neon-pink, #ff2d95); }
+.auth-msg { margin: 12px 0 0; font-size: 13px; min-height: 1em; color: #fca5a5; }
+.auth-msg:empty { display: none; }
+.auth-msg.ok { color: #86efac; }
+.auth-close { position: absolute; top: 12px; right: 12px; background: transparent; border: none; color: #9ca3af; font-size: 20px; cursor: pointer; padding: 4px 8px; width: auto; }

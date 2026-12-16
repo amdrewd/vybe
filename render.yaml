@@ -20,3 +20,7 @@ services:
         value: "1"
       - key: JWT_SECRET
         generateValue: true
+      # PostgreSQL connection string that keeps accounts and reviews across restarts
+      # (e.g. a free Neon database: https://neon.tech). Render asks for it when you apply the Blueprint.
+      - key: DATABASE_URL
+        sync: false

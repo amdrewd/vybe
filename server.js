@@ -7,6 +7,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
+const dns = require('dns').promises;
 const multer = require('multer');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
@@ -158,8 +159,38 @@ function loadDb() {
   }
 }
 
+// Optional hosted database. Free hosts (e.g. Render's free plan) wipe local files on every restart, which
+// would delete every account. With DATABASE_URL set (any PostgreSQL, e.g. a free Neon database) the whole
+// app state is also stored in Postgres and loaded from there on start-up.
+const pgPool = process.env.DATABASE_URL
+  ? new (require('pg').Pool)({
+      connectionString: process.env.DATABASE_URL,
+      ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false },
+    })
+  : null;
+let pgWrite = Promise.resolve();
+
+async function loadDbFromPostgres() {
+  await pgPool.query('CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+  const { rows } = await pgPool.query('SELECT data FROM app_state WHERE id = 1');
+  if (rows.length) {
+    db = rows[0].data;
+    normalizePlacesMetadata();
+    console.log(`Loaded data from PostgreSQL (${(db.users || []).length} accounts)`);
+  }
+}
+
 function saveDb() {
   fs.writeFileSync(dbFile, JSON.stringify(db, null, 2));
+  if (pgPool) {
+    const snapshot = JSON.stringify(db);
+    // Writes run one after another so an older snapshot never overwrites a newer one.
+    pgWrite = pgWrite
+      .then(() => pgPool.query(
+        'INSERT INTO app_state (id, data, updated_at) VALUES (1, $1, now()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()',
+        [snapshot]))
+      .catch(e => console.error('Error saving to PostgreSQL:', e.message));
+  }
 }
 
 function seedDb() {
@@ -368,7 +399,6 @@ function seedDb() {
 }
 
 loadDb();
-seedDb();
 
 // Login tokens are signed with JWT_SECRET. A missing, placeholder or short secret would let anyone forge
 // logins, so production refuses to start; development uses a random per-run secret (logins reset on restart).
@@ -382,14 +412,49 @@ if (!JWT_SECRET || JWT_SECRET === 'change-this-secret' || JWT_SECRET.length < 32
   console.warn('WARNING: JWT_SECRET is missing or weak; using a temporary random secret. Set a strong JWT_SECRET in .env.');
 }
 
-// Account input rules
-const USERNAME_RE = /^[A-Za-z0-9_.@+-]{3,64}$/;
 function passwordProblem(pw) {
   if (typeof pw !== 'string' || pw.length < 8) return 'Password must be at least 8 characters';
   if (Buffer.byteLength(pw, 'utf8') > 72) return 'Password is too long (max 72 bytes)'; // bcrypt ignores anything longer
   return null;
 }
 const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const USERNAME_RULE = 'Username must be 3-30 characters: letters, numbers, _ and .';
+const NEW_USERNAME_RE = /^[A-Za-z0-9_.]{3,30}$/;
+
+// Email: a sensible format, and a domain that can actually receive mail (has MX or A records).
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
+const normalizeEmail = e => String(e || '').trim().toLowerCase();
+async function emailProblem(email) {
+  if (!email || email.length > 254 || !EMAIL_RE.test(email)) return 'Enter a valid email address';
+  const domain = email.split('@')[1];
+  const lookup = fn => Promise.race([fn(domain), new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'ETIMEOUT' })), 4000))]);
+  try {
+    const mx = await lookup(d => dns.resolveMx(d));
+    if (mx.length) return null;
+  } catch (e) {
+    if (!['ENOTFOUND', 'ENODATA'].includes(e.code)) return null; // DNS trouble on our side: don't block sign-up
+  }
+  try {
+    await lookup(d => dns.resolve4(d));
+    return null;
+  } catch (e) {
+    if (!['ENOTFOUND', 'ENODATA'].includes(e.code)) return null;
+  }
+  // Before rejecting, make sure our own DNS works (a well-known domain must resolve); otherwise don't block sign-up.
+  try {
+    await Promise.race([dns.resolveMx('gmail.com'), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))]);
+  } catch {
+    return null;
+  }
+  return `"${domain}" can't receive email. Check the address for typos.`;
+}
+const findUserByEmail = email => db.users.find(u => u.email && u.email === normalizeEmail(email));
+const findUserByLogin = login => {
+  const value = String(login || '').trim();
+  return value.includes('@') ? (findUserByEmail(value) || db.users.find(u => u.username && sameName(u.username, value)))
+                             : db.users.find(u => u.username && sameName(u.username, value));
+};
+const publicUser = u => ({ id: u.id, username: u.username || null, email: u.email || null });
 
 // Everything that refers to a user by name, updated when they rename.
 function renameUserEverywhere(oldName, newName) {
@@ -401,6 +466,9 @@ function renameUserEverywhere(oldName, newName) {
     for (const c of m.comments || []) if (c.author === oldName) c.author = newName;
   }
 }
+
+// Accounts are created with email + password first; these are the only endpoints usable before a username is picked.
+const ALLOWED_WITHOUT_USERNAME = new Set(['/api/account/username', '/api/settings', '/api/settings/change-password']);
 
 function generateToken(user){
   return jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, { expiresIn: '7d' });
@@ -418,43 +486,63 @@ function authenticateToken(req, res, next){
     const user = db.users.find(u => u.id === payload.id);
     if (!user) return res.status(401).json({ error: 'Invalid token' });
     req.user = { id: user.id, username: user.username };
+    if (!user.username && !ALLOWED_WITHOUT_USERNAME.has(req.path)) {
+      return res.status(403).json({ error: 'Pick a username to finish creating your account', needsUsername: true });
+    }
     next();
   }catch(e){
     return res.status(401).json({ error: 'Invalid token' });
   }
 }
 
+// Step 1 of sign-up: email + password. The account is created and logged in right away;
+// step 2 (POST /api/account/username) picks the public username.
 app.post('/api/register', authLimiter, async (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) return res.status(400).json({ error: 'username and password required' });
-  if (!USERNAME_RE.test(username)) return res.status(400).json({ error: 'Username must be 3-64 characters: letters, numbers and _ . @ + -' });
+  const email = normalizeEmail(req.body.email);
+  const { password, confirmPassword } = req.body;
+  if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
+  const emailErr = await emailProblem(email);
+  if (emailErr) return res.status(400).json({ error: emailErr });
   const pwErr = passwordProblem(password);
   if (pwErr) return res.status(400).json({ error: pwErr });
-  if (db.users.find(u => sameName(u.username, username))) return res.status(409).json({ error: 'Username already exists' });
+  if (confirmPassword !== undefined && confirmPassword !== password) return res.status(400).json({ error: 'Passwords do not match' });
+  if (findUserByEmail(email)) return res.status(409).json({ error: 'An account with this email already exists. Log in instead.' });
 
   const hash = await bcrypt.hash(password, 10);
   const userId = db.users.length > 0 ? Math.max(...db.users.map(u => u.id)) + 1 : 1;
-
-  // Auto-verify account so users can immediately log in
-  db.users.push({ id: userId, username, password_hash: hash, verified: 1, verification_token: null, reset_token: null, reset_expires: null, favorites: [], created_at: new Date().toISOString() });
+  // Email verification is off until an email provider is configured, so the account works immediately.
+  const user = { id: userId, email, username: null, password_hash: hash, verified: 1, verification_token: null, reset_token: null, reset_expires: null, favorites: [], created_at: new Date().toISOString() };
+  db.users.push(user);
   saveDb();
 
-  res.status(201).json({ message: 'Account created successfully! You can now log in.' });
+  res.status(201).json({ token: generateToken(user), user: publicUser(user), needsUsername: true });
 });
 
-app.post('/api/login', authLimiter, async (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) return res.status(400).json({ error: 'username and password required' });
+// Step 2 of sign-up: choose the username shown on reviews and posts. The password stays the same.
+app.post('/api/account/username', authenticateToken, (req, res) => {
+  const username = String(req.body.username || '').trim();
+  if (!NEW_USERNAME_RE.test(username)) return res.status(400).json({ error: USERNAME_RULE });
+  if (db.users.find(u => u.username && sameName(u.username, username) && u.id !== req.user.id)) return res.status(409).json({ error: 'That username is taken' });
+  const user = db.users.find(u => u.id === req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  if (user.username) return res.status(400).json({ error: 'Your account already has a username. Change it in Settings.' });
+  user.username = username;
+  saveDb();
+  res.json({ token: generateToken(user), user: publicUser(user) });
+});
 
-  const user = db.users.find(u => u.username === username);
-  if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+// Log in with email (or username) + password.
+app.post('/api/login', authLimiter, async (req, res) => {
+  const login = req.body.email || req.body.login || req.body.username;
+  const { password } = req.body;
+  if (!login || !password) return res.status(400).json({ error: 'Email and password are required' });
+
+  const user = findUserByLogin(login);
+  const ok = user ? await bcrypt.compare(password, user.password_hash) : false;
+  if (!ok) return res.status(401).json({ error: 'Wrong email or password' });
   if (!user.verified) return res.status(403).json({ error: 'Email not verified' });
 
-  const ok = await bcrypt.compare(password, user.password_hash);
-  if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
-
-  const token = generateToken({ id: user.id, username: user.username });
-  res.json({ token, user: { id: user.id, username: user.username } });
+  res.json({ token: generateToken(user), user: publicUser(user), needsUsername: !user.username });
 });
 
 app.get('/api/verify-email', (req, res) => {
@@ -472,11 +560,11 @@ app.get('/api/verify-email', (req, res) => {
 });
 
 app.post('/api/request-password-reset', authLimiter, (req, res) => {
-  const { username } = req.body;
-  if (!username) return res.status(400).json({ error: 'username required' });
+  const login = req.body.email || req.body.username;
+  if (!login) return res.status(400).json({ error: 'Email required' });
 
-  const user = db.users.find(u => u.username === username);
-  if (user) {
+  const user = findUserByLogin(login);
+  if (user && user.email) {
     const token = crypto.randomBytes(24).toString('hex');
     const expires = new Date(Date.now() + 3600 * 1000).toISOString();
     user.reset_token = token;
@@ -484,10 +572,10 @@ app.post('/api/request-password-reset', authLimiter, (req, res) => {
     saveDb();
 
     const resetUrl = `${process.env.BASE_URL || 'http://localhost:3000'}/reset-password?token=${token}`;
-    sendEmail(username, 'VYBE password reset', `Reset link: ${resetUrl}`, `<p>Reset link: <a href="${resetUrl}">${resetUrl}</a></p>`).catch(console.error);
+    sendEmail(user.email, 'VYBE password reset', `Reset link: ${resetUrl}`, `<p>Reset link: <a href="${resetUrl}">${resetUrl}</a></p>`).catch(console.error);
   }
 
-  res.json({ message: 'If the user exists, a password reset email has been sent.' });
+  res.json({ message: 'If an account uses that email, a reset link has been sent to it.' });
 });
 
 app.post('/api/reset-password', authLimiter, async (req, res) => {
@@ -512,14 +600,14 @@ app.post('/api/reset-password', authLimiter, async (req, res) => {
 app.get('/api/settings', authenticateToken, (req, res) => {
   const user = db.users.find(u => u.id === req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
-  res.json({ username: user.username, created_at: user.created_at });
+  res.json({ username: user.username, email: user.email || null, created_at: user.created_at });
 });
 
 app.post('/api/settings/change-username', authenticateToken, async (req, res) => {
   const { newUsername } = req.body;
   if (!newUsername) return res.status(400).json({ error: 'newUsername required' });
-  if (!USERNAME_RE.test(newUsername)) return res.status(400).json({ error: 'Username must be 3-64 characters: letters, numbers and _ . @ + -' });
-  if (db.users.find(u => sameName(u.username, newUsername) && u.id !== req.user.id)) return res.status(409).json({ error: 'Username already exists' });
+  if (!NEW_USERNAME_RE.test(newUsername)) return res.status(400).json({ error: USERNAME_RULE });
+  if (db.users.find(u => u.username && sameName(u.username, newUsername) && u.id !== req.user.id)) return res.status(409).json({ error: 'That username is taken' });
 
   const user = db.users.find(u => u.id === req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
@@ -845,7 +933,7 @@ app.get('/api/users/search', authenticateToken, (req, res) => {
   const q = (req.query.q || '').toLowerCase().trim();
   if (!q) return res.json([]);
   const results = db.users
-    .filter(u => u.username.toLowerCase().includes(q) && u.username !== req.user.username)
+    .filter(u => u.username && u.username.toLowerCase().includes(q) && u.username !== req.user.username)
     .slice(0, 10)
     .map(u => ({ username: u.username }));
   res.json(results);
@@ -855,8 +943,23 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, HOST, () => {
+async function start() {
+  if (pgPool) await loadDbFromPostgres();
+  db.users = db.users || [];
+  db.reviews = db.reviews || [];
+  db.media = db.media || [];
+  seedDb();
+  if (pgPool) saveDb();
+  app.listen(PORT, HOST, onListening);
+}
+
+start().catch(e => {
+  console.error('FATAL: could not start:', e.message);
+  process.exit(1);
+});
+
+function onListening() {
   const displayHost = ['127.0.0.1', '0.0.0.0'].includes(HOST) ? 'localhost' : HOST;
   console.log(`Server listening on http://${displayHost}:${PORT}`);
   if (getPublicBaseUrl()) console.log(`Public link: ${getPublicBaseUrl()}`);
-});
+}

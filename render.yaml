@@ -1,0 +1,22 @@
+# One-click hosting on Render (https://render.com), free plan.
+# In the Render dashboard: New > Blueprint > pick this GitHub repo. Render builds and starts the app,
+# gives it a public https://<name>.onrender.com link, and redeploys on every push to main.
+services:
+  - type: web
+    name: vybe
+    runtime: node
+    plan: free
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true

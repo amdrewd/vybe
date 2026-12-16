@@ -16,6 +16,18 @@ npm start
 
 Open http://localhost:3000 in your browser.
 
+> **"This site can't be reached"?** `localhost` only works on the same computer, and only while `npm start` is running in a terminal. To get a link that opens the app from anywhere (phone included), put it online as below.
+
+## Put it online (free public link)
+
+The repo includes [`render.yaml`](render.yaml), so [Render](https://render.com) can host it straight from GitHub:
+
+1. Sign in to Render with your GitHub account.
+2. Click **New > Blueprint**, pick the `vybe` repo and click **Apply**.
+3. After the first build (a few minutes) your link is shown at the top of the service page, e.g. `https://vybe.onrender.com`. Every push to `main` redeploys it.
+
+Render's free plan sleeps the app after 15 minutes without visitors, so the first visit after that takes about a minute to load. Its disk is also temporary: venues are re-seeded on each restart, but accounts, reviews and uploads made on the live site are lost when it restarts or redeploys. Add a Render disk (paid) or a hosted database before real users sign up.
+
 What it includes
 - Express server; data is stored in a local JSON file (`data/db.json`, created and seeded on first run, not committed)
 - Full-screen venue map (Map tab) — see [Map](#map) below

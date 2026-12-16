@@ -197,11 +197,35 @@
     <div id="auth-modal" class="modal hidden">
       <div class="modal-content" id="auth-content">
         <h2 id="auth-title">Log in</h2>
-        <form id="auth-form">
-          <input name="username" placeholder="Username" required />
-          <input name="password" type="password" placeholder="Password" required />
-          <div style="display:flex;gap:8px;align-items:center"><button type="submit">Submit</button> <button type="button" id="auth-close">Close</button> <a href="#" id="forgot-password-link">Forgot password?</a></div>
+        <p id="auth-subtitle" class="auth-subtitle"></p>
+
+        <!-- Log in: email (or username) + password -->
+        <form id="login-form" class="auth-step" novalidate>
+          <input name="email" type="text" inputmode="email" autocomplete="username" placeholder="Email" required />
+          <input name="password" type="password" autocomplete="current-password" placeholder="Password" required />
+          <button type="submit" class="auth-submit">Log in</button>
+          <p class="auth-switch">New here? <a href="#" data-auth-mode="register">Create an account</a></p>
+          <p class="auth-switch"><a href="#" id="forgot-password-link">Forgot password?</a></p>
         </form>
+
+        <!-- Sign up, step 1: email + password -->
+        <form id="register-form" class="auth-step hidden" novalidate>
+          <input name="email" type="email" autocomplete="email" placeholder="Email address" required />
+          <input name="password" type="password" autocomplete="new-password" placeholder="Password (at least 8 characters)" required />
+          <input name="confirmPassword" type="password" autocomplete="new-password" placeholder="Confirm password" required />
+          <button type="submit" class="auth-submit">Continue</button>
+          <p class="auth-switch">Already have an account? <a href="#" data-auth-mode="login">Log in</a></p>
+        </form>
+
+        <!-- Sign up, step 2: pick a username (password stays the same) -->
+        <form id="username-form" class="auth-step hidden" novalidate>
+          <input name="username" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="30" placeholder="Username" required />
+          <p class="auth-hint">3-30 characters: letters, numbers, _ and . This is the name people see on your reviews and posts. You'll keep using your email and password to log in.</p>
+          <button type="submit" class="auth-submit">Finish</button>
+        </form>
+
+        <p id="auth-msg" class="auth-msg" role="alert"></p>
+        <button type="button" id="auth-close" class="auth-close" aria-label="Close">✕</button>
       </div>
     </div>
 
@@ -209,13 +233,13 @@
       <div class="modal-content">
         <h2>Password reset</h2>
         <div id="reset-step1">
-          <p>Enter your username to receive a reset token via email (or console in dev).</p>
-          <form id="reset-request-form"><input name="username" placeholder="Username" required /><div><button>Request reset</button> <button type="button" id="reset-close">Close</button></div></form>
+          <p>Enter your account email to get a reset link.</p>
+          <form id="reset-request-form"><input name="email" type="email" autocomplete="email" placeholder="Email address" required /><div><button>Send reset link</button> <button type="button" id="reset-close">Close</button></div></form>
         </div>
         <hr />
         <div id="reset-step2">
-          <p>If you have a token, enter it with a new password.</p>
-          <form id="reset-perform-form"><input name="token" placeholder="Reset token" required /><input name="newPassword" type="password" placeholder="New password" required /><div><button>Reset password</button></div></form>
+          <p>If you have a reset token, enter it with a new password.</p>
+          <form id="reset-perform-form"><input name="token" placeholder="Reset token" required /><input name="newPassword" type="password" autocomplete="new-password" placeholder="New password" required /><div><button>Reset password</button></div></form>
         </div>
       </div>
     </div>
@@ -238,16 +262,17 @@
         <div style="border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:12px;margin-bottom:12px">
           <h3 style="margin:0 0 12px 0;font-size:14px">Change Password</h3>
           <form id="change-password-form">
-            <input id="current-password" name="currentPassword" type="password" placeholder="Current password" required style="width:100%;margin-bottom:8px" />
-            <input id="new-password" name="newPassword" type="password" placeholder="New password" required style="width:100%;margin-bottom:8px" />
-            <input id="confirm-password" name="confirmPassword" type="password" placeholder="Confirm password" required style="width:100%;margin-bottom:8px" />
+            <input id="current-password" name="currentPassword" type="password" autocomplete="current-password" placeholder="Current password" required style="width:100%;margin-bottom:8px" />
+            <input id="new-password" name="newPassword" type="password" autocomplete="new-password" placeholder="New password" required style="width:100%;margin-bottom:8px" />
+            <input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Confirm password" required style="width:100%;margin-bottom:8px" />
             <button type="submit" style="width:100%">Update Password</button>
           </form>
         </div>
 
         <div style="padding-top:12px">
           <h3 style="margin:0 0 12px 0;font-size:14px">Account Info</h3>
-          <p style="margin:0;font-size:13px;color:#9ca3af"><strong>Username:</strong> <span id="settings-username"></span></p>
+          <p style="margin:0;font-size:13px;color:#9ca3af"><strong>Email:</strong> <span id="settings-email"></span></p>
+          <p style="margin:8px 0 0 0;font-size:13px;color:#9ca3af"><strong>Username:</strong> <span id="settings-username"></span></p>
           <p style="margin:8px 0 0 0;font-size:13px;color:#9ca3af"><strong>Member since:</strong> <span id="settings-joined"></span></p>
         </div>
       </div>

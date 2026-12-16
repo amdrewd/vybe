@@ -526,10 +526,41 @@ function switchTab(tabName) {
   if (tabName === 'favorites') updateFavorites();
 }
 
+// Auth modal has three steps: 'login', 'register' (email + password) and 'username' (finish sign-up).
+const AUTH_STEPS = {
+  login:    { form: '#login-form',    title: 'Log in',             subtitle: 'Welcome back. Use your email and password.' },
+  register: { form: '#register-form', title: 'Create your account', subtitle: 'Step 1 of 2: your email and a password.' },
+  username: { form: '#username-form', title: 'Pick a username',     subtitle: 'Step 2 of 2: almost done!' },
+};
+
+function authMessage(text, ok = false) {
+  const m = el('#auth-msg');
+  m.textContent = text || '';
+  m.classList.toggle('ok', ok);
+}
+
 function openAuth(mode) {
+  const step = AUTH_STEPS[mode] || AUTH_STEPS.login;
   el('#auth-modal').classList.remove('hidden');
-  el('#auth-form').dataset.mode = mode;
-  el('#auth-title').textContent = mode === 'login' ? 'Log in' : 'Register';
+  el('#auth-modal').dataset.mode = mode;
+  for (const [name, s] of Object.entries(AUTH_STEPS)) el(s.form).classList.toggle('hidden', name !== mode);
+  el('#auth-title').textContent = step.title;
+  el('#auth-subtitle').textContent = step.subtitle;
+  el('#auth-close').style.display = mode === 'username' ? 'none' : ''; // finish sign-up before closing
+  authMessage('');
+  const first = el(`${step.form} input`);
+  if (first) setTimeout(() => first.focus(), 50);
+}
+
+// After log in / sign-up: store the token and load the user's data.
+async function completeLogin(token) {
+  setToken(token);
+  updateAuthUI();
+  if (!getUsername()) return; // favorites load once sign-up is finished
+  try {
+    const favRes = await authFetch(api('/favorites'));
+    if (favRes.ok) userFavorites = await favRes.json();
+  } catch (e) { console.error('Error loading favorites:', e); }
 }
 
 function updateAuthUI() {
@@ -540,11 +571,9 @@ function updateAuthUI() {
     el('#register-btn').style.display = 'none';
     el('#logout-btn').style.display = 'block';
     el('#settings-btn').style.display = 'block';
-    try {
-      const username = JSON.parse(atob(t.split('.')[1])).username;
-      menuBadge.textContent = '👤 ' + username;
-      menuBadge.style.display = 'block';
-    } catch(e) {}
+    const username = getUsername();
+    menuBadge.textContent = username ? '👤 ' + username : '👤 Finish signing up';
+    menuBadge.style.display = 'block';
   } else {
     el('#login-btn').style.display = 'block';
     el('#register-btn').style.display = 'block';
@@ -559,9 +588,10 @@ async function loadSettings() {
   const res = await authFetch(api('/settings'));
   if (!res.ok) return;
   const data = await res.json();
-  el('#settings-username').textContent = data.username;
+  el('#settings-email').textContent = data.email || 'Not set';
+  el('#settings-username').textContent = data.username || 'Not set';
   el('#settings-joined').textContent = new Date(data.created_at).toLocaleDateString();
-  el('#new-username').value = data.username;
+  el('#new-username').value = data.username || '';
 }
 
 function openSettings() {
@@ -669,7 +699,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Auth UI
   const authModal = el('#auth-modal');
-  const authForm = el('#auth-form');
   const resetModal = el('#reset-modal');
 
   function closeHamburger() {
@@ -688,35 +717,71 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   el('#auth-close').addEventListener('click', () => authModal.classList.add('hidden'));
   el('#reset-close').addEventListener('click', () => resetModal.classList.add('hidden'));
+  els('[data-auth-mode]').forEach(a => a.addEventListener('click', (e) => { e.preventDefault(); openAuth(a.dataset.authMode); }));
 
-  authForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const mode = authForm.dataset.mode || 'login';
-    const data = new FormData(authForm);
-    const body = { username: data.get('username'), password: data.get('password') };
+  // POST JSON and show the server's error in the modal. Returns the parsed body, or null on failure.
+  async function submitAuth(form, url, body, useToken = false) {
+    const btn = el('button[type=submit]', form);
+    btn.disabled = true;
+    authMessage('');
     try {
-      const res = await fetch(api(mode === 'login' ? '/login' : '/register'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const j = await res.json();
-      if (!res.ok) return alert(j.error || 'Auth error');
-      if (mode === 'login') {
-        setToken(j.token);
-        authModal.classList.add('hidden');
-        updateAuthUI();
-        // Load favorites for this user
-        try {
-          const favRes = await authFetch(api('/favorites'));
-          if (favRes.ok) {
-            userFavorites = await favRes.json();
-          }
-        } catch(e) { console.error('Error loading favorites:', e); }
-      } else {
-        alert(j.message || 'Registered. Check your email to verify your account.');
-      }
-    } catch(err) { console.error(err); alert('Network error'); }
+      const res = await (useToken ? authFetch : fetch)(api(url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { authMessage(j.error || 'Something went wrong. Please try again.'); return null; }
+      return j;
+    } catch (err) {
+      console.error(err);
+      authMessage("Can't reach the server. Check your connection and try again.");
+      return null;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  el('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = new FormData(e.target);
+    const email = String(data.get('email') || '').trim();
+    const password = data.get('password') || '';
+    if (!email || !password) return authMessage('Enter your email and password.');
+    const j = await submitAuth(e.target, '/login', { email, password });
+    if (!j) return;
+    e.target.reset();
+    await completeLogin(j.token);
+    if (j.needsUsername) return openAuth('username');
+    authModal.classList.add('hidden');
+  });
+
+  el('#register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = new FormData(e.target);
+    const email = String(data.get('email') || '').trim();
+    const password = data.get('password') || '';
+    const confirmPassword = data.get('confirmPassword') || '';
+    if (!/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) return authMessage('Enter a valid email address.');
+    if (password.length < 8) return authMessage('Password must be at least 8 characters.');
+    if (password !== confirmPassword) return authMessage("Passwords don't match.");
+    const j = await submitAuth(e.target, '/register', { email, password, confirmPassword });
+    if (!j) return;
+    e.target.reset();
+    await completeLogin(j.token);   // logged in right away
+    openAuth('username');          // step 2
+  });
+
+  el('#username-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = String(new FormData(e.target).get('username') || '').trim();
+    if (!/^[A-Za-z0-9_.]{3,30}$/.test(username)) return authMessage('Username must be 3-30 characters: letters, numbers, _ and .');
+    const j = await submitAuth(e.target, '/account/username', { username }, true);
+    if (!j) return;
+    e.target.reset();
+    await completeLogin(j.token);
+    authModal.classList.add('hidden');
+    alert(`Welcome to VYBE, ${j.user.username}! You're logged in.`);
   });
 
   el('#forgot-password-link').addEventListener('click', (e) => { e.preventDefault(); authModal.classList.add('hidden'); resetModal.classList.remove('hidden'); });
-  el('#reset-request-form').addEventListener('submit', async (e) => { e.preventDefault(); const data = new FormData(e.target); const username = data.get('username'); const res = await fetch(api('/request-password-reset'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username }) }); const j = await res.json(); alert(j.message || 'Requested'); });
+  el('#reset-request-form').addEventListener('submit', async (e) => { e.preventDefault(); const data = new FormData(e.target); const email = data.get('email'); const res = await fetch(api('/request-password-reset'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) }); const j = await res.json(); alert(j.message || j.error || 'Requested'); });
   el('#reset-perform-form').addEventListener('submit', async (e) => { e.preventDefault(); const data = new FormData(e.target); const token = data.get('token'); const newPassword = data.get('newPassword'); const res = await fetch(api('/reset-password'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, newPassword }) }); const j = await res.json(); if (!res.ok) return alert(j.error || 'Error'); alert(j.message || 'Password reset'); resetModal.classList.add('hidden'); });
 
   // Settings
@@ -750,6 +815,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   settingsModal.addEventListener('click', (ev) => { if (ev.target === settingsModal) settingsModal.classList.add('hidden'); });
 
   updateAuthUI();
+  // Someone who signed up but closed the app before picking a username finishes that first.
+  if (getToken() && !getUsername()) openAuth('username');
   switchTab('media');
 });
 

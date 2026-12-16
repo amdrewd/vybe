@@ -48,7 +48,12 @@ async function sendViaMailgun({ from, to, subject, text, html }) {
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const HOST = process.env.HOST || '127.0.0.1';
+// Hosting providers (Render, Railway, Fly...) set PORT and route public traffic to it, so the app must listen
+// on all interfaces there. On your own computer it stays private to this machine unless HOST says otherwise.
+const isHosted = Boolean(process.env.RENDER || process.env.NODE_ENV === 'production');
+const HOST = process.env.HOST || (isHosted ? '0.0.0.0' : '127.0.0.1');
+// Public address of the app, used in reset links and the sitemap. Render provides RENDER_EXTERNAL_URL.
+if (!process.env.BASE_URL && process.env.RENDER_EXTERNAL_URL) process.env.BASE_URL = process.env.RENDER_EXTERNAL_URL;
 
 // Behind a reverse proxy / load balancer (Render, Fly, Nginx...) set TRUST_PROXY=1 so rate limits see real client IPs.
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
@@ -97,6 +102,9 @@ function getPublicBaseUrl() {
     return null;
   }
 }
+
+// Health check for the hosting provider: answers once the server is up.
+app.get('/healthz', (req, res) => res.type('text/plain').send('ok'));
 
 app.get('/robots.txt', (req, res) => {
   const baseUrl = getPublicBaseUrl();
@@ -848,6 +856,7 @@ app.get('*', (req, res) => {
 });
 
 app.listen(PORT, HOST, () => {
-  const displayHost = HOST === '127.0.0.1' ? 'localhost' : HOST;
+  const displayHost = ['127.0.0.1', '0.0.0.0'].includes(HOST) ? 'localhost' : HOST;
   console.log(`Server listening on http://${displayHost}:${PORT}`);
+  if (getPublicBaseUrl()) console.log(`Public link: ${getPublicBaseUrl()}`);
 });

@@ -24,5 +24,8 @@
   "devDependencies": {
     "@duckdb/node-api": "2.0.1-r.1",
     "nodemon": "^2.0.22"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
